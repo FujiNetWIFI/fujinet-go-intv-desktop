@@ -71,14 +71,15 @@ header bar).
 <!-- only: kde -->
 
 The menu bar has Machine, View, FujiNet, Settings and Help. Settings has
-Settings….
+Settings…, and Machine ends with **Quit** (<kbd>Ctrl+Q</kbd>).
 
 <!-- end -->
 
 <!-- only: windows -->
 
 The menu bar has Machine, FujiNet, View, Settings and Help. Settings has
-**Settings…** and **System ROMs…**, and View has Fullscreen (<kbd>F11</kbd>).
+**Settings…** and **System ROMs…**, View has Fullscreen (<kbd>F11</kbd>),
+and Machine ends with **Exit**.
 
 <!-- end -->
 

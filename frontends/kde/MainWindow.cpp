@@ -404,6 +404,9 @@ void MainWindow::buildMenus()
                        &MainWindow::importCartToSd);
     machine->addAction(QStringLiteral("Open &SD Folder"), this,
                        &MainWindow::openSdFolder);
+    machine->addSeparator();
+    machine->addAction(QStringLiteral("&Quit"), QKeySequence::Quit, qApp,
+                       &QApplication::quit);
 
     QMenu *view = menuBar()->addMenu(QStringLiteral("&View"));
     view->addAction(QStringLiteral("&Controllers (F9)"), QKeySequence(Qt::Key_F9),
@@ -466,8 +469,6 @@ void MainWindow::buildMenus()
         });
     }
     help->addSeparator();
-    help->addAction(QStringLiteral("&Quit"), QKeySequence::Quit, qApp,
-                    &QApplication::quit);
     help->addAction(QStringLiteral("&About"), this, [this] {
         QMessageBox::about(
             this, QStringLiteral("FujiNet Go Intv"),

@@ -1101,6 +1101,8 @@ static HMENU build_menu(void)
     AppendMenuA(machine, MF_STRING, IDM_IMPORT_SD,
                 "&Import Cartridge to SD...");
     AppendMenuA(machine, MF_STRING, IDM_OPEN_SD, "Open &SD Folder");
+    AppendMenuA(machine, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(machine, MF_STRING, IDM_EXIT, "E&xit");
     AppendMenuA(bar, MF_POPUP, (UINT_PTR)machine, "&Machine");
 
     AppendMenuA(fujinet, MF_STRING, IDM_RESET_GAME, "Reset Game\tBackspace");
@@ -1122,8 +1124,6 @@ static HMENU build_menu(void)
     AppendMenuA(help, MF_STRING, IDM_HELP, "FujiNet Go Intv &Help\tCtrl+Shift+H");
     AppendMenuA(help, MF_SEPARATOR, 0, NULL);
     AppendMenuA(help, MF_STRING, IDM_ABOUT, "About FujiNet Go Intv");
-    AppendMenuA(help, MF_SEPARATOR, 0, NULL);
-    AppendMenuA(help, MF_STRING, IDM_EXIT, "E&xit");
     AppendMenuA(bar, MF_POPUP, (UINT_PTR)help, "&Help");
     return bar;
 }

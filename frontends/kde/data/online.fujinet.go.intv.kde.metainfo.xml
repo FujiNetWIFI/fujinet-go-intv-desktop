@@ -49,6 +49,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.21.1" date="2026-12-04">
+      <description>
+        <p>
+          Quit moved from the Help menu to the bottom of the Machine menu, where the other FujiNet Go apps keep it.
+        </p>
+      </description>
+    </release>
     <release version="0.21.0" date="2026-11-19">
       <description>
         <p>

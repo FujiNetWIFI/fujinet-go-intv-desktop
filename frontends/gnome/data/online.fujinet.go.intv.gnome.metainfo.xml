@@ -50,6 +50,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.21.1" date="2026-12-04">
+      <description>
+        <p>
+          No GNOME changes; version kept in step with the KDE and Windows builds, which move Quit (Exit on Windows) from the Help menu to the Machine menu.
+        </p>
+      </description>
+    </release>
     <release version="0.21.0" date="2026-11-19">
       <description>
         <p>

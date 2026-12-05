@@ -74,7 +74,7 @@
 #define IDT_HELD    2
 #define IDT_PADS    3
 
-enum { SB_MAP, SB_CLEAR, SB_DEFAULTS, SB_SHOW, SB_HELP, SB_COUNT };
+enum { SB_MAP, SB_CLEAR, SB_DEFAULTS, SB_SHOW, SB_HELP, SB_OVSHOW, SB_OVERLAY, SB_COUNT };
 enum { SYS_CONFIG, SYS_STOP, SYS_COUNT };
 enum { MAP_IDLE, MAP_PICK, MAP_WAIT };
 
@@ -103,7 +103,7 @@ static char g_hint[300];
 static char g_hover[220];
 static int g_tracking;
 
-/* The layout (static table owned boxy the core), and where it sits in the client. */
+/* The layout (static table owned by the core), and where it sits in the client. */
 static const intvsession_control *g_layout;
 static int g_numlayout;
 static float g_layw, g_layh;
@@ -120,6 +120,23 @@ static int g_total_w, g_total_h;
 static RECT g_mat_rc, g_note_rc, g_sys_head_rc, g_sys_rc[SYS_COUNT];
 static RECT g_gp_rc, g_gp_head_rc, g_gp_row_rc[PAD_ROWS];
 static RECT g_btn_rc[SB_COUNT], g_hint_rc;
+
+/* The keypad overlay cards: the image each drawn side shows (an id from the
+ * session, -1 for none), the decoded images held (at most two are live), and
+ * the popup's state, refreshed whenever the session's generation changes. */
+typedef struct {
+    int id, w, h;
+    uint32_t *pixels;       /* w x h XRGB, from intvsession_overlay_decode */
+    HBITMAP scaled;         /* the card at the size it is drawn (twice the window's), or NULL */
+    int scaled_w, scaled_h;
+} ov_image;
+
+static ov_image g_ov[SIDE_COUNT];
+static int g_ov_side[SIDE_COUNT] = { -1, -1, -1, -1 };
+static unsigned g_ov_gen = ~0u;
+static int g_show_overlay = 1;
+static int g_ov_game, g_ov_choice = INTVSESSION_OVERLAY_AUTO;
+static char g_ov_game_name[128], g_ov_label[200];
 
 static HFONT g_font, g_bold, g_digit, g_word, g_tiny, g_caption, g_wordmark, g_script;
 
@@ -296,6 +313,135 @@ static void binding_label(intvsession_key_mapping target, char *out, int outsize
     if (!out[0]) snprintf(out, (size_t)outsize, "%s", "\xe2\x80\x94");
 }
 
+/* ---- the overlay cards ------------------------------------------------------------- */
+
+static void ov_free_scaled(ov_image *img)
+{
+    if (img->scaled) DeleteObject(img->scaled);
+    img->scaled = NULL;
+    img->scaled_w = img->scaled_h = 0;
+}
+
+static void ov_free_slot(ov_image *img)
+{
+    ov_free_scaled(img);
+    if (img->pixels) intvsession_overlay_free(img->pixels);
+    memset(img, 0, sizeof *img);
+}
+
+static void ov_free_all(void)
+{
+    int idx;
+    for (idx = 0; idx < SIDE_COUNT; idx++) ov_free_slot(&g_ov[idx]);
+    for (idx = 0; idx < SIDE_COUNT; idx++) g_ov_side[idx] = -1;
+    g_ov_gen = ~0u;
+}
+
+static ov_image *ov_find(int id)
+{
+    int idx;
+    for (idx = 0; idx < SIDE_COUNT; idx++)
+        if (g_ov[idx].pixels && g_ov[idx].id == id) return &g_ov[idx];
+    return NULL;
+}
+
+/* The card drawn on a side's handset, or NULL (none, or Show overlay off). */
+static ov_image *side_card(int side)
+{
+    if (!g_show_overlay || side < 0 || side >= SIDE_COUNT || g_ov_side[side] < 0) return NULL;
+    return ov_find(g_ov_side[side]);
+}
+
+/* The popup button's text: what is picked now. */
+static void ov_make_label(void)
+{
+    char what[160];
+    int auto_card;
+    if (g_ov_choice == INTVSESSION_OVERLAY_NONE) {
+        snprintf(what, sizeof what, "%s", "None");
+    } else if (g_ov_choice >= 0) {
+        snprintf(what, sizeof what, "%s", intvsession_overlay_title(g_ov_choice));
+    } else {
+        auto_card = intvsession_overlay_auto(g_session);
+        snprintf(what, sizeof what, "Automatic (%s)", auto_card >= 0 ? intvsession_overlay_title(auto_card) : "none");
+    }
+    snprintf(g_ov_label, sizeof g_ov_label, "Overlay: %s", what);
+}
+
+/* The session's overlay state changed: fetch the images the drawn sides show
+ * (decoding only the ones not held), drop the rest, and repaint. */
+static void ov_refresh(void)
+{
+    int want[SIDE_COUNT], side, slot;
+    const int drawn = g_ecs_on ? SIDE_COUNT : 2;
+    g_ov_gen = intvsession_overlay_generation(g_session);
+    for (side = 0; side < SIDE_COUNT; side++)
+        want[side] = side < drawn ? intvsession_overlay_image(g_session, side) : -1;
+    for (slot = 0; slot < SIDE_COUNT; slot++) {
+        int keep = 0;
+        if (!g_ov[slot].pixels) continue;
+        for (side = 0; side < SIDE_COUNT; side++)
+            if (want[side] == g_ov[slot].id) keep = 1;
+        if (!keep) ov_free_slot(&g_ov[slot]);
+    }
+    for (side = 0; side < SIDE_COUNT; side++) {
+        if (want[side] < 0 || ov_find(want[side])) continue;
+        for (slot = 0; slot < SIDE_COUNT; slot++) {
+            int wid, hgt;
+            uint32_t *pixels;
+            if (g_ov[slot].pixels) continue;
+            pixels = intvsession_overlay_decode(want[side], &wid, &hgt);
+            if (pixels) {
+                g_ov[slot].id = want[side];
+                g_ov[slot].w = wid;
+                g_ov[slot].h = hgt;
+                g_ov[slot].pixels = pixels;
+            }
+            break;
+        }
+    }
+    for (side = 0; side < SIDE_COUNT; side++) g_ov_side[side] = want[side];
+    g_ov_game = intvsession_overlay_game(g_session, g_ov_game_name, sizeof g_ov_game_name) != 0;
+    g_ov_choice = intvsession_overlay_choice(g_session);
+    ov_make_label();
+    if (g_panel) InvalidateRect(g_panel, NULL, FALSE);
+}
+
+/* The card at the pixel size it is drawn: shrunk once with HALFTONE into a
+ * bitmap kept until the size changes (a DPI change or a rebuild). */
+static HBITMAP ov_scaled(ov_image *img, int wid, int hgt, HDC like)
+{
+    BITMAPINFO info;
+    void *bits = NULL;
+    HDC mem;
+    if (img->scaled && img->scaled_w == wid && img->scaled_h == hgt) return img->scaled;
+    ov_free_scaled(img);
+    memset(&info, 0, sizeof info);
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = wid;
+    info.bmiHeader.biHeight = -hgt;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    img->scaled = CreateDIBSection(like, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!img->scaled) return NULL;
+    mem = CreateCompatibleDC(like);
+    {
+        HGDIOBJ old = SelectObject(mem, img->scaled);
+        BITMAPINFO src = info;
+        src.bmiHeader.biWidth = img->w;
+        src.bmiHeader.biHeight = -img->h;      /* top-down, as the frames are */
+        SetStretchBltMode(mem, HALFTONE);
+        SetBrushOrgEx(mem, 0, 0, NULL);
+        StretchDIBits(mem, 0, 0, wid, hgt, 0, 0, img->w, img->h, img->pixels, &src, DIB_RGB_COLORS, SRCCOPY);
+        SelectObject(mem, old);
+    }
+    DeleteDC(mem);
+    img->scaled_w = wid;
+    img->scaled_h = hgt;
+    return img->scaled;
+}
+
 /* ---- the art ------------------------------------------------------------------- */
 
 static void art_handset(HDC hdc, const intvsession_control *ctl)
@@ -315,7 +461,26 @@ static void art_handset(HDC hdc, const intvsession_control *ctl)
     } else if (!strcmp(ctl->label, "Keypad")) {
         gdi_rrect(hdc, boxx, boxy, boxw, boxh, unit * 0.4, HX(INTVSESSION_KEYPAD_RGB), HX(0x3A3733), unit * 0.06);
     } else if (!strcmp(ctl->label, "Card")) {
-        gdi_rrect(hdc, boxx, boxy, boxw, boxh, unit * 0.3, GDI_NOFILL, HX(INTVSESSION_CARD_EDGE_RGB), unit * 0.07);
+        const int left = gdi_xpos(boxx), top = gdi_ypos(boxy), right = gdi_xpos(boxx + boxw),
+                  bottom = gdi_ypos(boxy + boxh);
+        const int rtop = gdi_len(unit * INTVSESSION_CARD_RADIUS_TOP), rbot = gdi_len(unit * INTVSESSION_CARD_RADIUS_BOTTOM);
+        ov_image *card = side_card(ctl->side);
+        HRGN shape = gdi_card_rgn(left, top, right, bottom, rtop, rbot);
+        const int edgew = gdi_len(unit * 0.07) > 0 ? gdi_len(unit * 0.07) : 1;
+        HBITMAP art = card ? ov_scaled(card, right - left, bottom - top, hdc) : NULL;
+        HBRUSH edge = CreateSolidBrush(art ? HX(0x4F4C47) : HX(INTVSESSION_CARD_EDGE_RGB));
+        if (art) {
+            HDC mem = CreateCompatibleDC(hdc);
+            HGDIOBJ old = SelectObject(mem, art);
+            SelectClipRgn(hdc, shape);
+            BitBlt(hdc, left, top, right - left, bottom - top, mem, 0, 0, SRCCOPY);
+            SelectClipRgn(hdc, NULL);
+            SelectObject(mem, old);
+            DeleteDC(mem);
+        }
+        FrameRgn(hdc, shape, edge, art ? 2 : edgew, art ? 2 : edgew);
+        DeleteObject(edge);
+        DeleteObject(shape);
     } else if (!strcmp(ctl->label, "Ring")) {
         gdi_ellipse(hdc, boxx + boxw / 2, boxy + boxh / 2, boxw / 2, boxh / 2, HX(INTVSESSION_RING_RGB),
                     HX(INTVSESSION_SHADE_RGB), unit * 0.08);
@@ -330,6 +495,19 @@ static void art_key(HDC hdc, const intvsession_control *ctl)
     const double unit = g_unit;
     const int lit = part_lit(ctl), dim = part_dim(ctl);
     part_box(ctl, &boxx, &boxy, &boxw, &boxh);
+    if (side_card(ctl->side)) {
+        /* the card shows the key: only a held one is drawn, the accent over
+         * the art (a picked one in Map mode is just the ring) */
+        if (lit) {
+            const COLORREF accent = INTV_ACCENT_LIGHT_COLORREF;
+            if (g_map_phase == MAP_IDLE)
+                gdi_alpha_rrect(hdc, gdi_xpos(boxx), gdi_ypos(boxy), gdi_xpos(boxx + boxw), gdi_ypos(boxy + boxh),
+                                gdi_len(unit * 0.8), accent, 115);
+            gdi_rrect(hdc, boxx + unit * 0.09, boxy + unit * 0.09, boxw - unit * 0.18, boxh - unit * 0.18,
+                      unit * 0.31, GDI_NOFILL, accent, unit * 0.18);
+        }
+        return;
+    }
     gdi_rrect(hdc, boxx, boxy, boxw, boxh, unit * 0.4, lit ? COL_HELD : tone(HX(INTVSESSION_KEYFACE_RGB), dim),
               lit ? COL_HELD : tone(HX(INTVSESSION_KEYRED_RGB), dim), unit * 0.14);
 }
@@ -449,6 +627,20 @@ static void text_key(HDC hdc, const intvsession_control *ctl, const RECT *rect)
     COLORREF ink = lit ? RGB(0, 0, 0) : tone(HX(INTVSESSION_LEGEND_RGB), dim);
     RECT top = *rect, bottom = *rect;
     SetTextColor(hdc, ink);
+    if (side_card(ctl->side)) {
+        /* the card has the legend: only the binding, over a dark backing */
+        char legend[96];
+        RECT pill;
+        if (!binding_mode()) return;
+        binding_label(intvsession_control_target(ctl), legend, sizeof legend);
+        SetRect(&pill, rect->left + scaled(2), (rect->top + rect->bottom) / 2 - scaled(8), rect->right - scaled(2),
+                (rect->top + rect->bottom) / 2 + scaled(8));
+        gdi_alpha_rrect(hdc, pill.left, pill.top, pill.right, pill.bottom, scaled(10), RGB(0, 0, 0), 170);
+        SelectObject(hdc, g_tiny);
+        SetTextColor(hdc, legend_color(intvsession_control_target(ctl), dim, RGB(0xFF, 0xFF, 0xFF)));
+        gdi_text_line(hdc, legend, &pill, DT_CENTER | DT_END_ELLIPSIS);
+        return;
+    }
     SelectObject(hdc, word ? g_word : g_digit);
     if (!binding_mode()) {
         gdi_text_line(hdc, ctl->label, rect, DT_CENTER);
@@ -572,6 +764,8 @@ static const char *strip_label(int btn)
     case SB_CLEAR: return "Clear";
     case SB_DEFAULTS: return "Defaults";
     case SB_SHOW: return "Show bindings";
+    case SB_OVSHOW: return "Show overlay";
+    case SB_OVERLAY: return g_ov_label;
     default: return "Help";
     }
 }
@@ -705,6 +899,11 @@ static void hover_text(POINT pnt, char *out, int outsize)
     int part;
     out[0] = '\0';
     if (!g_numlayout) return;
+    if (PtInRect(&g_btn_rc[SB_OVERLAY], pnt)) {
+        if (g_ov_game) snprintf(out, (size_t)outsize, "The keypad overlay card for %s", g_ov_game_name);
+        else snprintf(out, (size_t)outsize, "%s", "No game is running");
+        return;
+    }
     part = intvsession_controls_hit(g_ecs_on, (float)((pnt.x - g_orgx) / g_unit), (float)((pnt.y - g_orgy) / g_unit));
     if (part < 0) return;
     ctl = &g_layout[part];
@@ -731,17 +930,37 @@ static void paint_strip(HDC hdc)
     SetBkMode(hdc, TRANSPARENT);
     {
         RECT note = g_note_rc;
-        gdi_text_out(hdc, "The action buttons are crossed boxy design: the right-hand modifier keys drive the LEFT "
+        gdi_text_out(hdc, "The action buttons are crossed by design: the right-hand modifier keys drive the LEFT "
                           "controller.", &note, DT_LEFT | DT_WORDBREAK | DT_TOP);
     }
     paint_system(hdc);
     for (btn = 0; btn < SB_COUNT; btn++) {
-        const int armed = (btn == SB_MAP && g_map_phase != MAP_IDLE) || (btn == SB_SHOW && g_show_bindings);
-        const int inactive = btn == SB_CLEAR && g_map_phase != MAP_WAIT;
+        const int armed = (btn == SB_MAP && g_map_phase != MAP_IDLE) || (btn == SB_SHOW && g_show_bindings) ||
+                          (btn == SB_OVSHOW && g_show_overlay);
+        const int inactive = (btn == SB_CLEAR && g_map_phase != MAP_WAIT) || (btn == SB_OVERLAY && !g_ov_game);
         RECT rect = g_btn_rc[btn];
         SelectObject(hdc, g_font);
         gdi_button_face(hdc, &rect, armed, inactive, INTV_ACCENT_COLORREF, INTV_ACCENT_INK_COLORREF);
-        gdi_text_line(hdc, strip_label(btn), &rect, DT_CENTER);
+        if (btn == SB_OVERLAY) {
+            /* a popup button: the choice at the left, a drop arrow at the right */
+            RECT text = rect;
+            POINT tri[3];
+            const int mid = (rect.top + rect.bottom) / 2, arrow = scaled(5);
+            HBRUSH ink = CreateSolidBrush(GetSysColor(inactive ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+            HGDIOBJ oldbrush = SelectObject(hdc, ink), oldpen = SelectObject(hdc, GetStockObject(NULL_PEN));
+            text.left += scaled(10);
+            text.right -= scaled(26);
+            gdi_text_line(hdc, strip_label(btn), &text, DT_LEFT | DT_END_ELLIPSIS);
+            tri[0].x = rect.right - scaled(12) - arrow; tri[0].y = mid - arrow / 2;
+            tri[1].x = rect.right - scaled(12) + arrow; tri[1].y = mid - arrow / 2;
+            tri[2].x = rect.right - scaled(12);         tri[2].y = mid + arrow / 2 + 1;
+            Polygon(hdc, tri, 3);
+            SelectObject(hdc, oldpen);
+            SelectObject(hdc, oldbrush);
+            DeleteObject(ink);
+        } else {
+            gdi_text_line(hdc, strip_label(btn), &rect, DT_CENTER);
+        }
     }
     SetTextColor(hdc, GetSysColor(COLOR_GRAYTEXT));
     gdi_text_line(hdc, g_map_phase == MAP_IDLE && g_hover[0] ? g_hover : g_hint, &g_hint_rc, DT_LEFT | DT_END_ELLIPSIS);
@@ -864,7 +1083,7 @@ static void fetch_layout(void)
  * DPI, always (for this ECS setting). */
 static void layout_static(void)
 {
-    static const int widths[SB_COUNT] = { 56, 56, 76, 108, 56 };
+    static const int widths[SB_COUNT] = { 56, 56, 76, 108, 56, 108, 0 };
     static const int sys_widths[SYS_COUNT] = { 124, 134 };
     const int left = scaled(MARGIN);
     int ypos = scaled(MARGIN), idx, xpos, content_w;
@@ -907,6 +1126,11 @@ static void layout_static(void)
     SetRect(&g_btn_rc[SB_HELP], left + content_w - scaled(widths[SB_HELP]), ypos, left + content_w,
             ypos + scaled(BTN_H));
     ypos += scaled(BTN_H) + scaled(6);
+    /* the overlay row: its switch, then the popup across the rest */
+    SetRect(&g_btn_rc[SB_OVSHOW], left, ypos, left + scaled(widths[SB_OVSHOW]), ypos + scaled(BTN_H));
+    SetRect(&g_btn_rc[SB_OVERLAY], left + scaled(widths[SB_OVSHOW]) + scaled(6), ypos, left + content_w,
+            ypos + scaled(BTN_H));
+    ypos += scaled(BTN_H) + scaled(6);
     SetRect(&g_hint_rc, left, ypos, left + content_w, ypos + scaled(HINT_H));
     g_total_h = ypos + scaled(HINT_H) + scaled(MARGIN);
 }
@@ -928,6 +1152,11 @@ static void rebuild(void)
     if (g_panel && GetCapture() == g_panel) ReleaseCapture();
     make_fonts();
     layout_static();
+    {
+        int idx;
+        for (idx = 0; idx < SIDE_COUNT; idx++) ov_free_scaled(&g_ov[idx]);
+    }
+    g_ov_gen = ~0u;
     memset(&g_shown, 0, sizeof g_shown);
     memset(&g_pads_shown, 0, sizeof g_pads_shown);
     if (g_panel) {
@@ -961,6 +1190,7 @@ static void refresh_held(void)
     held_state now;
     int side;
     if (!g_panel || !g_session) return;
+    if (g_ov_gen != intvsession_overlay_generation(g_session)) ov_refresh();
     if ((intvsession_ecs_on(g_session) != 0) != g_ecs_on) {
         rebuild();
         return;
@@ -1111,6 +1341,86 @@ static void disc_follow(int part, POINT pnt)
     invalidate_art();
 }
 
+/* A menu item's text from UTF-8, with the & of a title escaped. */
+static void menu_text(const char *utf8, wchar_t *out, int outlen)
+{
+    wchar_t wide[200];
+    int src, dst = 0;
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, 200) <= 0) wide[0] = 0;
+    for (src = 0; wide[src] && dst < outlen - 2; src++) {
+        if (wide[src] == L'&') out[dst++] = L'&';
+        out[dst++] = wide[src];
+    }
+    out[dst] = 0;
+}
+
+/* The group a title files under in the popup: 0-9, or its first letter. */
+static wchar_t menu_group(const char *title)
+{
+    const char first = title[0];
+    if (first >= 'a' && first <= 'z') return (wchar_t)(first - 'a' + 'A');
+    if (first >= 'A' && first <= 'Z') return (wchar_t)first;
+    return L'0';
+}
+
+/* The Overlay popup: Automatic (title), None, then every card, in letter
+ * submenus (the 203 titles are not one menu). The pick is checked, and its
+ * group too. */
+static void overlay_menu(HWND hwnd)
+{
+    enum { ID_AUTO = 1, ID_NONE = 2, ID_CARD = 100 };
+    const int count = intvsession_overlay_count();
+    const int pick = g_ov_choice;
+    HMENU root = CreatePopupMenu(), group = NULL;
+    wchar_t cur = 0, text[260];
+    char head[160];
+    int card, auto_card, cmd;
+    RECT rect = g_btn_rc[SB_OVERLAY];
+    POINT where;
+
+    if (!g_ov_game || !root) { if (root) DestroyMenu(root); return; }
+    auto_card = intvsession_overlay_auto(g_session);
+    snprintf(head, sizeof head, "Automatic (%s)", auto_card >= 0 ? intvsession_overlay_title(auto_card) : "none");
+    menu_text(head, text, 260);
+    AppendMenuW(root, MF_STRING | (pick == INTVSESSION_OVERLAY_AUTO ? MF_CHECKED : 0), ID_AUTO, text);
+    AppendMenuW(root, MF_STRING | (pick == INTVSESSION_OVERLAY_NONE ? MF_CHECKED : 0), ID_NONE, L"None");
+    AppendMenuW(root, MF_SEPARATOR, 0, NULL);
+    for (card = 0; card < count; card++) {
+        const char *title = intvsession_overlay_title(card);
+        const wchar_t grp = menu_group(title);
+        if (!group || grp != cur) {
+            wchar_t name[8];
+            cur = grp;
+            group = CreatePopupMenu();
+            name[0] = cur == L'0' ? L'0' : cur;
+            name[1] = 0;
+            if (cur == L'0') { wcscpy(name, L"0-9"); }
+            AppendMenuW(root, MF_POPUP | MF_STRING, (UINT_PTR)group, name);
+        }
+        menu_text(title, text, 260);
+        AppendMenuW(group, MF_STRING | (pick == card ? MF_CHECKED : 0), (UINT_PTR)(ID_CARD + card), text);
+        if (pick == card) {
+            MENUITEMINFOW info;
+            const int items = GetMenuItemCount(root);
+            memset(&info, 0, sizeof info);
+            info.cbSize = sizeof info;
+            info.fMask = MIIM_STATE;
+            info.fState = MFS_CHECKED;
+            SetMenuItemInfoW(root, (UINT)(items - 1), TRUE, &info);
+        }
+    }
+    where.x = rect.left;
+    where.y = rect.bottom;
+    ClientToScreen(hwnd, &where);
+    cmd = TrackPopupMenu(root, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, where.x, where.y, 0, hwnd, NULL);
+    DestroyMenu(root);          /* takes the submenus with it */
+    if (cmd == ID_AUTO) intvsession_overlay_choose(g_session, INTVSESSION_OVERLAY_AUTO);
+    else if (cmd == ID_NONE) intvsession_overlay_choose(g_session, INTVSESSION_OVERLAY_NONE);
+    else if (cmd >= ID_CARD) intvsession_overlay_choose(g_session, cmd - ID_CARD);
+    else return;
+    refresh_held();             /* the generation moved: new images, repainted */
+}
+
 static void strip_click(HWND hwnd, int btn)
 {
     switch (btn) {
@@ -1140,6 +1450,14 @@ static void strip_click(HWND hwnd, int btn)
         g_show_bindings = !g_show_bindings;
         intvsession_set_int(g_session, "controllers_show_bindings", g_show_bindings);
         InvalidateRect(hwnd, NULL, FALSE);
+        break;
+    case SB_OVSHOW:
+        g_show_overlay = !g_show_overlay;
+        intvsession_set_int(g_session, "controllers_show_overlay", g_show_overlay);
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
+    case SB_OVERLAY:
+        overlay_menu(hwnd);
         break;
     default: intv_help_show(hwnd, "controllers"); break;
     }
@@ -1354,6 +1672,7 @@ static LRESULT CALLBACK panel_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;                              /* DefWindowProc gives the window the focus */
     case WM_SHOWWINDOW:
         if (wparam) {
+            g_ov_gen = ~0u;
             refresh_held();
             SetTimer(hwnd, IDT_HELD, 40, NULL);
             SetTimer(hwnd, IDT_PADS, 250, NULL);
@@ -1393,6 +1712,7 @@ static LRESULT CALLBACK panel_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         map_idle();
         g_panel = NULL;
         g_numlayout = 0;
+        ov_free_all();
         free_fonts();
         break;
     default:
@@ -1408,6 +1728,7 @@ static int create_panel(void)
     RECT want;
 
     g_show_bindings = intvsession_get_int(g_session, "controllers_show_bindings", 0) > 0;
+    g_show_overlay = intvsession_get_int(g_session, "controllers_show_overlay", 1) > 0;
 
     if (!registered) {
         WNDCLASSEXA wcls;

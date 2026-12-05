@@ -80,6 +80,24 @@ static inline NSBezierPath *IntvCtlRoundRect(NSRect frame, CGFloat radius)
     return [NSBezierPath bezierPathWithRoundedRect:frame xRadius:radius yRadius:radius];
 }
 
+/* A rectangle with its two top corners rounded by topRadius and its two bottom
+ * corners by botRadius (the overlay card's shape), built from tangent arcs so
+ * it does not depend on the view's orientation. In a flipped view the "top" is
+ * the smaller y, as in the layout. */
+static inline NSBezierPath *IntvCtlCardPath(NSRect frame, CGFloat topRadius, CGFloat botRadius)
+{
+    const CGFloat minX = NSMinX(frame), maxX = NSMaxX(frame);
+    const CGFloat minY = NSMinY(frame), maxY = NSMaxY(frame);
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(minX + topRadius, minY)];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(maxX, minY) toPoint:NSMakePoint(maxX, maxY) radius:topRadius];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(maxX, maxY) toPoint:NSMakePoint(minX, maxY) radius:botRadius];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(minX, maxY) toPoint:NSMakePoint(minX, minY) radius:botRadius];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(minX, minY) toPoint:NSMakePoint(maxX, minY) radius:topRadius];
+    [path closePath];
+    return path;
+}
+
 static inline NSRect IntvCtlCircleRect(NSPoint centre, CGFloat radius)
 {
     return NSMakeRect(centre.x - radius, centre.y - radius, 2 * radius, 2 * radius);

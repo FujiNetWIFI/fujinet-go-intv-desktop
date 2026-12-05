@@ -44,6 +44,12 @@
  * and pad button. Esc backs out of the pick. F9 to F12 are the app's and never
  * bound.
  *
+ * OVERLAY CARDS: the card of the game that is running is drawn over each
+ * handset's keypad (the keys are pressed through it). The stage polls
+ * intvsession_overlay_generation (from the panel's 30 Hz tick) and decodes
+ * only the images that changed. A "Show overlay" box and an "Overlay" popup
+ * (Automatic, None, then every bundled card) sit in a row under Map's.
+ *
  * Written to the family's AppKit pattern; built and verified on CI only (no
  * Apple toolchain here).
  *
@@ -80,6 +86,9 @@
 #define IVC_DIM_ALPHA      0.4    /* controls that are not the Map pick */
 #define IVC_DISC_WEDGE_STEPS 8
 #define IVC_HELD_FILL_ALPHA  0.35
+#define IVC_CARD_HELD_ALPHA  0.45    /* a held key under a card: the accent, translucent */
+#define IVC_OVERLAY_LABEL_W  56.0
+#define IVC_OV_TAG_SEPARATOR (-100)  /* never a card (>= 0), AUTO (-1) or NONE (-2) */
 
 /* The keys the app owns, as the HID band keysyms (usage 0x42..0x45). */
 #define IVC_KEYSYM_F9   (INTVSESSION_KEYSYM_HID_BASE + 0x42u)
@@ -138,6 +147,44 @@ static int IntvCtlTargetIndex(intvsession_key_mapping target)
     for (int idx = 0; idx < total; idx++)
         if (IntvCtlSameTarget(intvsession_target_from_index(idx), target)) return idx;
     return -1;
+}
+
+/* Frees an overlay image's pixels when the CGImage that wraps them goes. */
+static void IntvCtlOverlayRelease(void *info, const void *data, size_t size)
+{
+    (void)info;
+    (void)size;
+    intvsession_overlay_free((uint32_t *)(uintptr_t)data);
+}
+
+/* A decoded overlay image (0xFFRRGGBB pixels, B,G,R,0xFF in memory) as an
+ * NSImage; nil when it cannot be made. The pixels belong to the CGImage, which
+ * the NSImage keeps: they are freed when the last of them goes. */
+static NSImage *IntvCtlOverlayImage(int image)
+{
+    int wid = 0, hgt = 0;
+    uint32_t *pixels = intvsession_overlay_decode(image, &wid, &hgt);
+    if (!pixels) return nil;
+    if (wid <= 0 || hgt <= 0) {
+        intvsession_overlay_free(pixels);
+        return nil;
+    }
+    CGDataProviderRef prov = CGDataProviderCreateWithData(NULL, pixels, (size_t)wid * (size_t)hgt * 4,
+                                                          IntvCtlOverlayRelease);
+    if (!prov) {
+        intvsession_overlay_free(pixels);
+        return nil;
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef cgimg = CGImageCreate((size_t)wid, (size_t)hgt, 8, 32, (size_t)wid * 4, space,
+                                     (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little,
+                                     prov, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(prov);     /* the image holds it (and frees the pixels at its end) */
+    if (!cgimg) return nil;
+    NSImage *res = [[NSImage alloc] initWithCGImage:cgimg size:NSMakeSize(wid, hgt)];
+    CGImageRelease(cgimg);
+    return res;
 }
 
 /* Toggled-on look for a push button: accent bezel, white title. */
@@ -227,6 +274,7 @@ typedef struct {
 @property (nonatomic) BOOL hasPick;                 /* a control waits for a key */
 @property (nonatomic) intvsession_key_mapping pick; /* ... this one */
 @property (nonatomic) BOOL showKeys;                /* the bound host key as a small legend */
+@property (nonatomic) BOOL showOverlay;             /* draw the game's overlay card over the keypads */
 @property (nonatomic) CGFloat winWidth;             /* the panel's content width */
 @property (nonatomic, readonly) NSSize contentSize;
 - (void)configure;
@@ -236,6 +284,11 @@ typedef struct {
 - (void)poll;
 /* Lets go of everything the pointer holds. */
 - (void)letGo;
+/* Reads the overlay images again when the session's generation changed; YES
+ * when it did (the owner then refreshes its popup). */
+- (BOOL)refreshOverlay;
+/* Makes the next refreshOverlay read everything. */
+- (void)forgetOverlay;
 @end
 
 @implementation IntvCtlStageView {
@@ -254,6 +307,11 @@ typedef struct {
     BOOL _buttonDown;                   /* the console RESET is pressed */
     int _hover;                         /* the pressable part under the pointer (Map), or -1 */
     NSTrackingArea *_tracking;
+
+    /* overlay cards */
+    unsigned _ovGen;                    /* the generation the images were read for */
+    int _ovSide[4];                     /* the image id each side draws, or -1 */
+    NSDictionary<NSNumber *, NSImage *> *_ovCache;  /* decoded images by id (at most two live) */
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -263,7 +321,11 @@ typedef struct {
     _downIdx = -1;
     _hover = -1;
     _winWidth = IVC_MIN_WIN_W;
-    for (int side = 0; side < 4; side++) _disc[side] = -1;
+    for (int side = 0; side < 4; side++) {
+        _disc[side] = -1;
+        _ovSide[side] = -1;
+    }
+    _ovGen = ~0u;
     return self;
 }
 
@@ -282,6 +344,7 @@ typedef struct {
     _winWidth = fmax(IVC_MIN_WIN_W, ceil(_dimW * IVC_UNIT) + 2 * IVC_STAGE_PAD);
     _size = NSMakeSize(_winWidth, IVC_STAGE_PAD * 2 + ceil(_dimH * IVC_UNIT));
     _hover = -1;
+    _ovGen = ~0u;
     [self setNeedsDisplay:YES];
 }
 
@@ -501,6 +564,45 @@ static BOOL IntvCtlSideOK(int side)
     return YES;
 }
 
+/* ---- overlay cards ----------------------------------------------------------------- */
+
+- (void)forgetOverlay
+{
+    _ovGen = ~0u;
+}
+
+- (BOOL)refreshOverlay
+{
+    const unsigned gen = intvsession_overlay_generation(_session);
+    if (gen == _ovGen) return NO;
+    _ovGen = gen;
+    const int sides = _ecs ? 4 : 2;
+    NSMutableDictionary<NSNumber *, NSImage *> *next = [NSMutableDictionary dictionary];
+    for (int side = 0; side < 4; side++) {
+        _ovSide[side] = -1;
+        if (side >= sides) continue;
+        const int image = intvsession_overlay_image(_session, side);
+        if (image < 0) continue;
+        NSNumber *key = @(image);
+        NSImage *have = next[key];
+        if (!have) have = _ovCache[key];
+        if (!have) have = IntvCtlOverlayImage(image);
+        if (!have) continue;
+        next[key] = have;       /* images no side uses any more are not carried over */
+        _ovSide[side] = image;
+    }
+    _ovCache = next;
+    [self setNeedsDisplay:YES];
+    return YES;
+}
+
+/* The card drawn on a side's handset, or nil (none, or Show overlay is off). */
+- (NSImage *)cardImageForSide:(int)side
+{
+    if (!self.showOverlay || !IntvCtlSideOK(side) || _ovSide[side] < 0) return nil;
+    return _ovCache[@(_ovSide[side])];
+}
+
 /* ---- polling ------------------------------------------------------------------------ */
 
 - (void)poll
@@ -573,14 +675,32 @@ static BOOL IntvCtlSideOK(int side)
     [plate stroke];
 }
 
-/* The thin edge line of the overlay card, just outside the plate (the card
- * itself is not drawn: it would hide the keys). */
-- (void)drawCardEdge:(NSRect)frame
+/* The overlay card's place on the handset. With the game's card (and Show
+ * overlay on): the picture clipped to the card's rounded shape (small radius
+ * at the top, large at the bottom) and a thin dark edge. Without one: just the
+ * thin edge line, in the same shape. */
+- (void)drawCard:(NSRect)frame side:(int)side
 {
-    NSBezierPath *edge = IntvCtlRoundRect(frame, 0.5 * IVC_UNIT);
-    [IntvCtlColor(INTVSESSION_CARD_EDGE_RGB) setStroke];
-    edge.lineWidth = 1;
-    [edge stroke];
+    NSBezierPath *shape = IntvCtlCardPath(frame, INTVSESSION_CARD_RADIUS_TOP * IVC_UNIT,
+                                          INTVSESSION_CARD_RADIUS_BOTTOM * IVC_UNIT);
+    shape.lineWidth = 1;
+    NSImage *card = [self cardImageForSide:side];
+    if (!card) {
+        [IntvCtlColor(INTVSESSION_CARD_EDGE_RGB) setStroke];
+        [shape stroke];
+        return;
+    }
+    [NSGraphicsContext saveGraphicsState];
+    [shape addClip];
+    [card drawInRect:frame
+            fromRect:NSZeroRect
+           operation:NSCompositingOperationSourceOver
+            fraction:1.0
+      respectFlipped:YES
+               hints:@{ NSImageHintInterpolation : @(NSImageInterpolationHigh) }];
+    [NSGraphicsContext restoreGraphicsState];
+    [IntvCtlColorAlpha(IVC_COL_BLACK, 0.35) setStroke];
+    [shape stroke];
 }
 
 /* The cream ring round the disc. */
@@ -599,6 +719,20 @@ static BOOL IntvCtlSideOK(int side)
 {
     const NSRect frame = [self rectOf:ctl];
     const BOOL held = [self heldCtl:ctl];
+    if ([self cardImageForSide:ctl->side]) {
+        /* under a card the keys have no face or legend (the card prints them):
+         * a held key is the accent, translucent, with a ring; the key under the
+         * pointer in Map, or the pick, is a ring only */
+        NSBezierPath *square = IntvCtlRoundRect(frame, 0.3 * IVC_UNIT);
+        if (held) {
+            [IntvCtlColorAlpha(INTVSESSION_ACCENT_LIGHT_RGB, IVC_CARD_HELD_ALPHA) setFill];
+            [square fill];
+            [self ringPath:square width:0.18 * IVC_UNIT];
+        } else if ([self ctlPicked:ctl] || (self.mapping && !self.hasPick && _hover >= 0 && ctl == &_ctls[_hover])) {
+            [self ringPath:square width:0.18 * IVC_UNIT];
+        }
+        return;
+    }
     const CGFloat outline = fmax(1.5, 0.14 * IVC_UNIT);
     NSBezierPath *face = IntvCtlRoundRect(NSInsetRect(frame, outline / 2, outline / 2), 0.4 * IVC_UNIT);
     [(held ? IntvCtlColor(INTVSESSION_HELD_RGB) : IntvCtlColor(INTVSESSION_KEYFACE_RGB)) setFill];
@@ -789,7 +923,7 @@ static BOOL IntvCtlSideOK(int side)
     if (!strcmp(name, "Cable")) [self drawCableStub:frame];
     else if (!strcmp(name, "Handset")) [self drawHandsetBody:frame];
     else if (!strcmp(name, "Keypad")) [self drawKeypadPlate:frame];
-    else if (!strcmp(name, "Card")) [self drawCardEdge:frame];
+    else if (!strcmp(name, "Card")) [self drawCard:frame side:ctl->side];
     else if (!strcmp(name, "Ring")) [self drawDiscRing:frame];
     else if (!strcmp(name, "Console")) [self drawConsoleBar:frame];
     else if (!strcmp(name, "Band")) [self drawLabelBand:frame];
@@ -1042,6 +1176,10 @@ static IntvControllersWindow *g_intvControllersSingleton;
     NSButton *_defaultsButton;
     NSButton *_showKeysBox;
     NSPopUpButton *_mapList;                    /* every target, the system actions too */
+    NSButton *_overlayBox;                      /* Show overlay */
+    NSTextField *_overlayLabel;
+    NSPopUpButton *_overlayList;                /* Automatic (title), None, every card */
+    BOOL _overlayBusy;                          /* our own selection change: the action is not the user's */
     NSButton *_helpButton;
     NSTextField *_hint;
     NSTimer *_timer;
@@ -1196,6 +1334,40 @@ static IntvControllersWindow *g_intvControllersSingleton;
     [_helpButton setRefusesFirstResponder:YES];
     [_content addSubview:_helpButton];
 
+    /* Overlay cards: the check box, and the card pick (Automatic, None, a
+     * separator, then every bundled card by title; the tag is the pick the
+     * session takes: AUTO -1, NONE -2, a card's index). Items go in by the
+     * menu, so two cards with one title both stay. */
+    _stage.showOverlay = intvsession_get_int(_session, "controllers_show_overlay", 1) > 0;
+    _overlayBox = [NSButton checkboxWithTitle:@"Show overlay" target:self action:@selector(toggleShowOverlay:)];
+    [_overlayBox setState:_stage.showOverlay ? NSControlStateValueOn : NSControlStateValueOff];
+    [_overlayBox setRefusesFirstResponder:YES];
+    [_content addSubview:_overlayBox];
+    _overlayLabel = [NSTextField labelWithString:@"Overlay:"];
+    [_content addSubview:_overlayLabel];
+    _overlayList = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    {
+        NSMenu *menu = [_overlayList menu];
+        NSMenuItem *autoItem = [menu addItemWithTitle:@"Automatic (none)" action:nil keyEquivalent:@""];
+        autoItem.tag = INTVSESSION_OVERLAY_AUTO;
+        NSMenuItem *noneItem = [menu addItemWithTitle:@"None" action:nil keyEquivalent:@""];
+        noneItem.tag = INTVSESSION_OVERLAY_NONE;
+        NSMenuItem *sep = [NSMenuItem separatorItem];
+        sep.tag = IVC_OV_TAG_SEPARATOR;
+        [menu addItem:sep];
+        const int cards = intvsession_overlay_count();
+        for (int card = 0; card < cards; card++) {
+            NSMenuItem *item = [menu addItemWithTitle:IntvCtlString(intvsession_overlay_title(card))
+                                               action:nil
+                                        keyEquivalent:@""];
+            item.tag = card;
+        }
+    }
+    _overlayList.target = self;
+    _overlayList.action = @selector(overlayChanged:);
+    [_overlayList setRefusesFirstResponder:YES];
+    [_content addSubview:_overlayList];
+
     _hint = [NSTextField wrappingLabelWithString:@""];
     [_hint setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
     [_hint setTextColor:[NSColor secondaryLabelColor]];
@@ -1211,6 +1383,7 @@ static IntvControllersWindow *g_intvControllersSingleton;
     [self fillAssignPopups];
     [self setMapMode:IVC_MAP_IDLE];
     [self relayout];
+    [self refreshOverlayControls];
     return self;
 }
 
@@ -1245,7 +1418,8 @@ static IntvControllersWindow *g_intvControllersSingleton;
     const CGFloat padsY = sysY + IVC_SYS_ROW_H + 6;
     const CGFloat rowsY = padsY + IVC_TITLE_H;
     const CGFloat mapY = rowsY + _reservedRows * IVC_ROW_H + 6;
-    const CGFloat hintY = mapY + IVC_BTN_H + 8;
+    const CGFloat ovY = mapY + IVC_BTN_H + 6;
+    const CGFloat hintY = ovY + IVC_BTN_H + 8;
     const CGFloat total = hintY + 34 + IVC_MARGIN;
 
     [self fitPanel:NSMakeSize(_winW, total)];
@@ -1268,6 +1442,10 @@ static IntvControllersWindow *g_intvControllersSingleton;
     [_showKeysBox setFrame:NSMakeRect(IVC_MARGIN + 206, mapY + 3, 122, 22)];
     [_mapList setFrame:NSMakeRect(IVC_MARGIN + 336, mapY + 1, 200, 25)];
     [_helpButton setFrameOrigin:NSMakePoint(_winW - IVC_MARGIN - _helpButton.frame.size.width, mapY + 2)];
+    [_overlayBox setFrame:NSMakeRect(IVC_MARGIN, ovY + 3, 122, 22)];
+    [_overlayLabel setFrame:NSMakeRect(IVC_MARGIN + 130, ovY + 5, IVC_OVERLAY_LABEL_W, 18)];
+    [_overlayList setFrame:NSMakeRect(IVC_MARGIN + 130 + IVC_OVERLAY_LABEL_W, ovY + 1,
+                                      inner - 130 - IVC_OVERLAY_LABEL_W, 25)];
     [_hint setFrame:NSMakeRect(IVC_MARGIN, hintY, inner, 34)];
     [_stage setNeedsDisplay:YES];
 }
@@ -1445,6 +1623,49 @@ static IntvControllersWindow *g_intvControllersSingleton;
     [_stage setNeedsDisplay:YES];
 }
 
+/* ---- overlay cards -------------------------------------------------------------------- */
+
+- (void)toggleShowOverlay:(id)sender
+{
+    (void)sender;
+    const BOOL show = [_overlayBox state] == NSControlStateValueOn;
+    intvsession_set_int(_session, "controllers_show_overlay", show ? 1 : 0);
+    _stage.showOverlay = show;
+    [_stage setNeedsDisplay:YES];
+}
+
+/* The popup follows the session: item 0 names the automatic card, the pick is
+ * selected, and it is live only while a game is running. */
+- (void)refreshOverlayControls
+{
+    char game[256];
+    game[0] = '\0';
+    const BOOL running = intvsession_overlay_game(_session, game, (int)sizeof game) == 1;
+    const int autoCard = intvsession_overlay_auto(_session);
+    const char *autoTitle = autoCard >= 0 ? intvsession_overlay_title(autoCard) : NULL;
+    _overlayBusy = YES;
+    [[_overlayList itemAtIndex:0] setTitle:[NSString stringWithFormat:@"Automatic (%@)",
+                                            autoTitle ? IntvCtlString(autoTitle) : @"none"]];
+    if (![_overlayList selectItemWithTag:intvsession_overlay_choice(_session)])
+        [_overlayList selectItemAtIndex:0];
+    [_overlayList synchronizeTitleAndSelectedItem];
+    _overlayBusy = NO;
+    _overlayList.enabled = running;
+    _overlayList.toolTip = running
+        ? [NSString stringWithFormat:@"The keypad overlay card for %@", IntvCtlString(game)]
+        : @"No game is running";
+}
+
+- (void)overlayChanged:(NSPopUpButton *)sender
+{
+    if (_overlayBusy) return;
+    NSMenuItem *item = sender.selectedItem;
+    if (!item || item.tag == IVC_OV_TAG_SEPARATOR) return;
+    intvsession_overlay_choose(_session, (int)item.tag);
+    /* the generation moves: the tick reads the new images; the popup follows */
+    [self refreshOverlayControls];
+}
+
 /* ---- gamepads ------------------------------------------------------------------------- */
 
 /* Automatic, then one item per side the session has: Left and Right, and with
@@ -1530,6 +1751,7 @@ static IntvControllersWindow *g_intvControllersSingleton;
         if (intvsession_gamepad_generation(_session) != _padGeneration) [self refreshPads];
         else [self refreshPadSides];
     }
+    if ([_stage refreshOverlay]) [self refreshOverlayControls];
     [_stage poll];
 }
 
@@ -1642,6 +1864,9 @@ static IntvControllersWindow *g_intvControllersSingleton;
     [self refreshPads];
     [self setMapMode:IVC_MAP_IDLE];
     [self relayout];
+    [_stage forgetOverlay];
+    [_stage refreshOverlay];
+    [self refreshOverlayControls];
     if (!_placed) {
         [_panel center];
         _placed = YES;

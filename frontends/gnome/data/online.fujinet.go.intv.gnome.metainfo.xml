@@ -50,6 +50,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.22.0" date="2026-12-05">
+      <description>
+        <p>
+          The Controllers window (F9) now lays the running game's keypad overlay card over each hand controller, as the plastic card sat on the real keypad: 203 cards, recognised from the cartridge FujiNet loads or from its file name. A held key lights through the card. Show overlay turns the cards off, and the Overlay list picks None or another card for a game; the pick is remembered.
+        </p>
+        <p>
+          The hand controllers are now drawn at their real proportions, so the window is larger.
+        </p>
+      </description>
+    </release>
     <release version="0.21.1" date="2026-12-04">
       <description>
         <p>

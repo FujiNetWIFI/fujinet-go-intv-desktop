@@ -47,6 +47,7 @@
 #include <QCloseEvent>
 #include <QEvent>
 #include <QGroupBox>
+#include <QImage>
 #include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QKeyEvent>
@@ -60,6 +61,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -151,6 +153,24 @@ QString padText(intvsession *session, const intvsession_key_mapping &target)
     return bnd.button == INTVSESSION_PAD_BTN_NONE ? QString() : local(intvsession_pad_button_name(bnd.button));
 }
 
+/* The overlay card's outline: small radii at the top, large at the bottom. */
+QPainterPath cardPath(const QRectF &box, qreal top, qreal bottom)
+{
+    const qreal left = box.left(), right = box.right(), up = box.top(), down = box.bottom();
+    QPainterPath path;
+    path.moveTo(left + top, up);
+    path.lineTo(right - top, up);
+    path.arcTo(QRectF(right - 2 * top, up, 2 * top, 2 * top), 90, -90);
+    path.lineTo(right, down - bottom);
+    path.arcTo(QRectF(right - 2 * bottom, down - 2 * bottom, 2 * bottom, 2 * bottom), 0, -90);
+    path.lineTo(left + bottom, down);
+    path.arcTo(QRectF(left, down - 2 * bottom, 2 * bottom, 2 * bottom), 270, -90);
+    path.lineTo(left, up + top);
+    path.arcTo(QRectF(left, up, 2 * top, 2 * top), 180, -90);
+    path.closeSubpath();
+    return path;
+}
+
 } // namespace
 
 /* ---- ControllersHint --------------------------------------------------------------- */
@@ -234,6 +254,42 @@ public:
     void setShowBindings(bool visible)
     {
         m_showBindings = visible;
+        update();
+    }
+
+    void setShowOverlay(bool visible)
+    {
+        m_showOverlay = visible;
+        update();
+    }
+
+    /* The cards changed (the overlay generation moved): decode what is new, drop what is not used. */
+    void refreshOverlay()
+    {
+        int want[4] = {-1, -1, -1, -1};
+        const int sides = m_ecs ? 4 : 2;
+        for (int side = 0; side < sides; ++side) want[side] = intvsession_overlay_image(m_session, side);
+        for (int side = 0; side < 4; ++side) {
+            const int id = want[side];
+            if (id >= 0 && !m_src.count(id)) {
+                int wide = 0, tall = 0;
+                uint32_t *pixels = intvsession_overlay_decode(id, &wide, &tall);
+                if (pixels) {
+                    const QImage view(reinterpret_cast<const uchar *>(pixels), wide, tall, wide * 4, QImage::Format_RGB32);
+                    m_src[id] = view.copy();       /* deep copy: the core buffer goes back */
+                    intvsession_overlay_free(pixels);
+                } else {
+                    want[side] = -1;
+                }
+            }
+            m_sideImg[side] = want[side];
+            m_scaled[side] = QImage();
+        }
+        for (auto it = m_src.begin(); it != m_src.end();) {
+            bool used = false;
+            for (int side = 0; side < 4; ++side) used = used || m_sideImg[side] == it->first;
+            it = used ? std::next(it) : m_src.erase(it);
+        }
         update();
     }
 
@@ -468,6 +524,25 @@ private:
         return QStringLiteral("%1\nBound to: %2").arg(local(name), bound(target));
     }
 
+    bool hasCard(int side) const
+    {
+        return m_showOverlay && side >= 0 && side < 4 && m_sideImg[side] >= 0 && m_src.count(m_sideImg[side]);
+    }
+
+    /* The card scaled to the device pixels of its rect; rebuilt when the size or the DPR changes. */
+    QImage cardImage(int side, const QRectF &box)
+    {
+        if (!hasCard(side)) return QImage();
+        const qreal dpr = devicePixelRatioF();
+        const QSize want(qMax(1, qRound(box.width() * dpr)), qMax(1, qRound(box.height() * dpr)));
+        QImage &img = m_scaled[side];
+        if (img.isNull() || img.size() != want || !qFuzzyCompare(img.devicePixelRatio(), dpr)) {
+            img = m_src.at(m_sideImg[side]).scaled(want, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            img.setDevicePixelRatio(dpr);
+        }
+        return img;
+    }
+
     bool mapping() const { return m_map != -2; }
     bool showBind() const { return mapping() || m_showBindings; }
 
@@ -582,9 +657,29 @@ private:
             pnt.setBrush(rgb(INTVSESSION_KEYPAD_RGB));
             pnt.drawRoundedRect(box, unit(0.4), unit(0.4));
         } else if (name == QLatin1String("Card")) {
-            pnt.setBrush(Qt::NoBrush);
-            pnt.setPen(QPen(rgb(INTVSESSION_CARD_EDGE_RGB), 1));
-            pnt.drawRoundedRect(box, unit(0.5), unit(0.5));
+            const QPainterPath outline = cardPath(box, unit(INTVSESSION_CARD_RADIUS_TOP), unit(INTVSESSION_CARD_RADIUS_BOTTOM));
+            const QImage art = cardImage(ctl.side, box);
+            if (art.isNull()) {
+                pnt.setBrush(Qt::NoBrush);
+                pnt.setPen(QPen(rgb(INTVSESSION_CARD_EDGE_RGB), 1));
+                pnt.drawPath(outline);
+            } else {
+                /* the pre-scaled card as a brush mapped onto the rect: the edge is anti-aliased */
+                pnt.setRenderHint(QPainter::SmoothPixmapTransform);
+                QImage texture = art;                 /* shallow copy: the brush wants plain pixels */
+                texture.setDevicePixelRatio(1.0);
+                QBrush brush(texture);
+                QTransform map;
+                map.translate(box.left(), box.top());
+                map.scale(box.width() / texture.width(), box.height() / texture.height());
+                brush.setTransform(map);
+                pnt.setPen(Qt::NoPen);
+                pnt.setBrush(brush);
+                pnt.drawPath(outline);
+                pnt.setBrush(Qt::NoBrush);
+                pnt.setPen(QPen(QColor(0, 0, 0, 89), 1));
+                pnt.drawPath(outline);
+            }
         } else if (name == QLatin1String("Ring")) {
             QRadialGradient grad(box.center() - QPointF(box.width() * 0.12, box.height() * 0.15), box.width() * 0.7);
             grad.setColorAt(0, rgb(INTVSESSION_RING_RGB).lighter(112));
@@ -609,6 +704,30 @@ private:
 
         QPainterPath shape;
         shape.addRoundedRect(box, unit(0.4), unit(0.4));
+        if (hasCard(ctl.side)) {
+            /* the card shows the key: only a lit fill, or a ring for hover / Map's pick */
+            if (on) heldLook(pnt, shape, 0.45);
+            else if (over || pick) {
+                pnt.setPen(QPen(rgb(INTVSESSION_HELD_RGB), unit(0.18)));
+                pnt.setBrush(Qt::NoBrush);
+                pnt.drawPath(shape);
+            }
+            if (showBind()) {
+                const QString key = shorten(keyText(m_session, target));
+                const QString text = key.isEmpty() ? QStringLiteral("\u2014") : key;
+                const QFont fnt = pixelFont(font(), 11, true);
+                const QFontMetricsF metrics(fnt);
+                const qreal wide = qMin(box.width() - 2, metrics.horizontalAdvance(text) + 8);
+                const QRectF back(box.center().x() - wide / 2, box.center().y() - metrics.height() / 2 - 1, wide,
+                                  metrics.height() + 2);
+                pnt.setPen(Qt::NoPen);
+                pnt.setBrush(QColor(0, 0, 0, 166));
+                pnt.drawRoundedRect(back, unit(0.25), unit(0.25));
+                pnt.setPen(Qt::white);
+                drawFitted(pnt, back, text, fnt);
+            }
+            return;
+        }
         if (on) {
             pnt.setPen(QPen(rgb(INTVSESSION_HELD_RGB), unit(0.18)));
             pnt.setBrush(rgb(INTVSESSION_HELD_RGB));
@@ -759,6 +878,10 @@ private:
     int m_ecs = -1;                             /* the layout drawn */
     std::vector<int> m_held;                    /* per layout entry: 0/1, or a disc's held sector (-1 none) */
     bool m_showBindings = false;
+    bool m_showOverlay = true;
+    std::map<int, QImage> m_src;                /* decoded card images by id */
+    int m_sideImg[4] = {-1, -1, -1, -1};
+    QImage m_scaled[4];
     int m_map = -2;
     intvsession_key_mapping m_target = {};
     Hold m_hold = None;
@@ -852,6 +975,37 @@ ControllersWindow::ControllersWindow(intvsession *session, QWidget *parent)
     mapRow->addWidget(intvHelpButton(QStringLiteral("controllers")));
     root->addLayout(mapRow);
 
+    /* The keypad overlay card: shown or not, and which one (this game's pick) */
+    auto *cardRow = new QHBoxLayout;
+    auto *showCard = new QCheckBox(QStringLiteral("Show overlay"));
+    showCard->setFocusPolicy(Qt::NoFocus);
+    showCard->setToolTip(QStringLiteral("Draw the game's keypad overlay card over the keys"));
+    showCard->setChecked(intvsession_get_int(session, "controllers_show_overlay", 1) > 0);
+    connect(showCard, &QCheckBox::toggled, this, [this](bool checked) {
+        intvsession_set_int(m_session, "controllers_show_overlay", checked ? 1 : 0);
+        m_stage->setShowOverlay(checked);
+    });
+    m_stage->setShowOverlay(showCard->isChecked());
+    auto *cardLabel = new QLabel(QStringLiteral("Overlay:"));
+    m_overlayBox = new QComboBox;
+    m_overlayBox->setFocusPolicy(Qt::NoFocus);
+    m_overlayBox->setEditable(false);
+    m_overlayBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_overlayBox->setMinimumContentsLength(28);
+    m_overlayBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_overlayBox->setMaxVisibleItems(20);
+    connect(m_overlayBox, &QComboBox::activated, this, [this](int sel) {
+        const int choice = sel == 0 ? INTVSESSION_OVERLAY_AUTO
+                         : sel == 1 ? INTVSESSION_OVERLAY_NONE
+                                    : m_overlayBox->itemData(sel).toInt();
+        intvsession_overlay_choose(m_session, choice);
+        pollOverlay(false);
+    });
+    cardRow->addWidget(showCard);
+    cardRow->addWidget(cardLabel);
+    cardRow->addWidget(m_overlayBox, 1);
+    root->addLayout(cardRow);
+
     /* The machine's own actions that are not on the picture: they are here,
      * firing when clicked and picked for rebinding in Map. (Reset Game is the
      * console's RESET.) */
@@ -874,10 +1028,15 @@ ControllersWindow::ControllersWindow(intvsession *session, QWidget *parent)
     root->addWidget(m_hint);
 
     connect(&m_captureTimer, &QTimer::timeout, this, [this] { pollCapture(); });
-    connect(&m_heldTimer, &QTimer::timeout, this, [this] { m_stage->pollHeld(); });
+    connect(&m_heldTimer, &QTimer::timeout, this, [this] {
+        pollOverlay(false);
+        m_stage->pollHeld();
+    });
     connect(&m_slowTimer, &QTimer::timeout, this, [this] { pollSlow(); });
     rebuildPads();
     setMapState(-2);
+    fillOverlayBox();
+    pollOverlay(true);
     m_stage->pollHeld();
 }
 
@@ -887,6 +1046,46 @@ void ControllersWindow::present()
     show();
     raise();
     activateWindow();
+}
+
+/* ---- overlay cards ---------------------------------------------------------------------- */
+
+/* The popup's items: Automatic (title), None, a separator, then every card. */
+void ControllersWindow::fillOverlayBox()
+{
+    const QSignalBlocker block(m_overlayBox);
+    m_overlayBox->clear();
+    m_overlayBox->addItem(QStringLiteral("Automatic (none)"));
+    m_overlayBox->addItem(QStringLiteral("None"));
+    m_overlayBox->insertSeparator(2);
+    for (int card = 0, count = intvsession_overlay_count(); card < count; ++card) {
+        m_overlayBox->addItem(local(intvsession_overlay_title(card)));
+        m_overlayBox->setItemData(m_overlayBox->count() - 1, card);
+    }
+}
+
+/* On a generation change: decode the new cards, refresh the popup, repaint. */
+void ControllersWindow::pollOverlay(bool force)
+{
+    const unsigned gen = intvsession_overlay_generation(m_session);
+    if (!force && gen == m_ovGen) return;
+    m_ovGen = gen;
+    m_stage->refreshOverlay();
+
+    const QSignalBlocker block(m_overlayBox);
+    const int autoCard = intvsession_overlay_auto(m_session);
+    m_overlayBox->setItemText(0, autoCard >= 0 ? QStringLiteral("Automatic (%1)").arg(local(intvsession_overlay_title(autoCard)))
+                                               : QStringLiteral("Automatic (none)"));
+    const int choice = intvsession_overlay_choice(m_session);
+    int sel = 0;
+    if (choice == INTVSESSION_OVERLAY_NONE) sel = 1;
+    else if (choice >= 0) sel = 3 + choice;
+    m_overlayBox->setCurrentIndex(sel);
+    char name[128] = "";
+    const bool game = intvsession_overlay_game(m_session, name, sizeof name) == 1;
+    m_overlayBox->setEnabled(game);
+    m_overlayBox->setToolTip(game ? QStringLiteral("The keypad overlay card for %1").arg(local(name))
+                                  : QStringLiteral("No game is running"));
 }
 
 /* ---- Map mode -------------------------------------------------------------------------- */
@@ -1034,6 +1233,8 @@ void ControllersWindow::rebuildPads()
 
 void ControllersWindow::showEvent(QShowEvent *evt)
 {
+    m_ovGen = ~0u;
+    pollOverlay(true);
     m_stage->pollHeld();
     m_heldTimer.start(40);      /* 25 Hz */
     m_slowTimer.start(250);

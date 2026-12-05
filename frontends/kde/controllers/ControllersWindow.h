@@ -59,6 +59,8 @@ private:
     void pollSlow();
     void rebuildPads();
     void refreshPadSides();
+    void pollOverlay(bool force);
+    void fillOverlayBox();
 
     intvsession *m_session;
     ControllersStage *m_stage = nullptr;
@@ -68,6 +70,8 @@ private:
     std::vector<QLabel *> m_padEff;       /* each pad's "plays Left" */
     unsigned m_padGen = ~0u;
     int m_padEcs = -1;                    /* the ECS state the rows were built for */
+    unsigned m_ovGen = ~0u;               /* the overlay generation last applied */
+    QComboBox *m_overlayBox = nullptr;
     QPushButton *m_mapButton = nullptr;
     QPushButton *m_clearButton = nullptr;
     QPushButton *m_sysButton[INTVSESSION_SYSACT_COUNT] = {};

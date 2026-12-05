@@ -48,7 +48,7 @@
 #include <math.h>
 #include <string.h>
 
-#define SCALE   19.0        /* pixels per layout unit (>= 17: keys stay >= 36 px) */
+#define SCALE   17.0        /* pixels per layout unit (>= 17: keys stay >= 36 px) */
 #define MARGIN  10.0
 #define MAX_PADS 8
 #define SECTORS 16
@@ -87,6 +87,25 @@ static int g_pad_rows;
 static unsigned g_pad_generation = (unsigned)-1;
 static gboolean g_syncing;
 static gboolean g_show_bindings;
+
+/* The overlay cards (intvsession.h): the image each side shows (-1 none),
+ * and the decoded images, at most one per side. */
+typedef struct {
+    int id;                     /* -1 = free */
+    uint32_t *pixels;
+    cairo_surface_t *surface;
+    int wide, high;
+} card_image;
+
+static unsigned g_overlay_generation = ~0u;
+static int g_side_image[4] = { -1, -1, -1, -1 };
+static card_image g_cards[4] = {
+    { -1, NULL, NULL, 0, 0 }, { -1, NULL, NULL, 0, 0 },
+    { -1, NULL, NULL, 0, 0 }, { -1, NULL, NULL, 0, 0 },
+};
+static gboolean g_show_overlay;
+static GtkWidget *g_overlay_check, *g_overlay_drop;
+static GtkStringList *g_overlay_list;
 
 static int g_drag_idx = -1;     /* the layout part the drag started on, or -1 */
 static int g_drag_disc = -1;    /* the sector the pointer holds on a drag of the disc */
@@ -264,6 +283,19 @@ static void round_rect(cairo_t *ctx, double left, double top, double wide, doubl
     cairo_close_path(ctx);
 }
 
+/* The overlay card's outline: small top corners, large bottom ones. */
+static void card_path(cairo_t *ctx, double left, double top, double wide, double high)
+{
+    const double top_r = INTVSESSION_CARD_RADIUS_TOP * SCALE;
+    const double bottom_r = INTVSESSION_CARD_RADIUS_BOTTOM * SCALE;
+    cairo_new_sub_path(ctx);
+    cairo_arc(ctx, left + wide - top_r, top + top_r, top_r, -G_PI / 2, 0);
+    cairo_arc(ctx, left + wide - bottom_r, top + high - bottom_r, bottom_r, 0, G_PI / 2);
+    cairo_arc(ctx, left + bottom_r, top + high - bottom_r, bottom_r, G_PI / 2, G_PI);
+    cairo_arc(ctx, left + top_r, top + top_r, top_r, G_PI, 3 * G_PI / 2);
+    cairo_close_path(ctx);
+}
+
 static void circle(cairo_t *ctx, double centre_x, double centre_y, double radius)
 {
     cairo_new_sub_path(ctx);
@@ -318,6 +350,152 @@ static void held_ring(cairo_t *ctx, double left, double top, double wide, double
     cairo_set_line_width(ctx, 0.18 * SCALE);
     round_rect(ctx, left + 0.09 * SCALE, top + 0.09 * SCALE, wide - 0.18 * SCALE,
                high - 0.18 * SCALE, radius);
+    cairo_stroke(ctx);
+}
+
+/* ---- the overlay cards ------------------------------------------------------ */
+
+/* The decoded card a side shows, or NULL (none, or Show overlay off). */
+static const card_image *side_card(int side)
+{
+    int idx;
+    if (!g_show_overlay || side < 0 || side > 3 || g_side_image[side] < 0)
+        return NULL;
+    for (idx = 0; idx < 4; idx++)
+        if (g_cards[idx].id == g_side_image[side] && g_cards[idx].surface)
+            return &g_cards[idx];
+    return NULL;
+}
+
+static void drop_card(card_image *card)
+{
+    if (card->surface)
+        cairo_surface_destroy(card->surface);
+    intvsession_overlay_free(card->pixels);
+    card->surface = NULL;
+    card->pixels = NULL;
+    card->id = -1;
+}
+
+/* The popup: Automatic (its card), None, then every card; enabled only while
+ * a game runs. */
+static void sync_overlay_popup(void)
+{
+    char game[256], automatic[300], tip[320];
+    const int auto_card = intvsession_overlay_auto(g_session);
+    const int choice = intvsession_overlay_choice(g_session);
+    const gboolean running = intvsession_overlay_game(g_session, game, sizeof game);
+    const char *items[2];
+    guint selected;
+
+    if (!g_overlay_list)
+        return;
+    g_snprintf(automatic, sizeof automatic, "Automatic (%s)",
+               auto_card >= 0 ? intvsession_overlay_title(auto_card) : "none");
+    items[0] = automatic;
+    items[1] = NULL;
+    selected = choice == INTVSESSION_OVERLAY_AUTO ? 0
+             : choice == INTVSESSION_OVERLAY_NONE ? 1 : (guint)choice + 2;
+    g_syncing = TRUE;
+    gtk_string_list_splice(g_overlay_list, 0, 1, items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(g_overlay_drop), selected);
+    g_syncing = FALSE;
+    gtk_widget_set_sensitive(g_overlay_drop, running);
+    if (running)
+        g_snprintf(tip, sizeof tip, "The keypad overlay card for %s", game);
+    else
+        g_strlcpy(tip, "No game is running", sizeof tip);
+    gtk_widget_set_tooltip_text(g_overlay_drop, tip);
+}
+
+/* The card each side shows changed (a game came or went, or a pick): decode
+ * the new images, drop the old, refresh the popup. */
+static void refresh_overlay(void)
+{
+    int side, idx;
+    for (side = 0; side < 4; side++)
+        g_side_image[side] = side < side_count() ? intvsession_overlay_image(g_session, side) : -1;
+    for (idx = 0; idx < 4; idx++) {
+        gboolean used = FALSE;
+        for (side = 0; side < 4; side++)
+            used = used || (g_cards[idx].id >= 0 && g_cards[idx].id == g_side_image[side]);
+        if (g_cards[idx].id >= 0 && !used)
+            drop_card(&g_cards[idx]);
+    }
+    for (side = 0; side < 4; side++) {
+        const int id = g_side_image[side];
+        int have = 0, slot = -1;
+        if (id < 0)
+            continue;
+        for (idx = 0; idx < 4; idx++) {
+            if (g_cards[idx].id == id)
+                have = 1;
+            if (g_cards[idx].id < 0 && slot < 0)
+                slot = idx;
+        }
+        if (have || slot < 0)
+            continue;
+        g_cards[slot].pixels = intvsession_overlay_decode(id, &g_cards[slot].wide,
+                                                          &g_cards[slot].high);
+        if (!g_cards[slot].pixels)
+            continue;
+        g_cards[slot].id = id;
+        /* 0xFFRRGGBB native-endian is cairo's RGB24. */
+        g_cards[slot].surface = cairo_image_surface_create_for_data(
+            (unsigned char *)g_cards[slot].pixels, CAIRO_FORMAT_RGB24, g_cards[slot].wide,
+            g_cards[slot].high, g_cards[slot].wide * 4);
+    }
+    sync_overlay_popup();
+    redraw();
+}
+
+static void on_overlay_toggled(GtkCheckButton *button, gpointer data)
+{
+    (void)data;
+    g_show_overlay = gtk_check_button_get_active(button);
+    intvsession_set_int(g_session, "controllers_show_overlay", g_show_overlay);
+    redraw();
+}
+
+static void on_overlay_selected(GObject *object, GParamSpec *pspec, gpointer data)
+{
+    const guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(object));
+    (void)pspec; (void)data;
+    if (g_syncing || selected == GTK_INVALID_LIST_POSITION)
+        return;
+    intvsession_overlay_choose(g_session, selected == 0 ? INTVSESSION_OVERLAY_AUTO
+                                        : selected == 1 ? INTVSESSION_OVERLAY_NONE
+                                                        : (int)selected - 2);
+    g_overlay_generation = ~0u;        /* the tick picks the change up */
+}
+
+/* The card's art, clipped to its shape, with a dark edge; or, with no card,
+ * only the edge line of where one goes. */
+static void draw_card(cairo_t *ctx, const intvsession_control *ctl)
+{
+    const double left = to_x(ctl->x), top = to_y(ctl->y);
+    const double wide = ctl->w * SCALE, high = ctl->h * SCALE;
+    const card_image *card = side_card(ctl->side);
+
+    if (!card) {
+        set_rgb(ctx, INTVSESSION_CARD_EDGE_RGB);
+        cairo_set_line_width(ctx, 1.2);
+        card_path(ctx, left, top, wide, high);
+        cairo_stroke(ctx);
+        return;
+    }
+    cairo_save(ctx);
+    card_path(ctx, left, top, wide, high);
+    cairo_clip(ctx);
+    cairo_translate(ctx, left, top);
+    cairo_scale(ctx, wide / card->wide, high / card->high);
+    cairo_set_source_surface(ctx, card->surface, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(ctx), CAIRO_FILTER_GOOD);
+    cairo_paint(ctx);
+    cairo_restore(ctx);
+    set_rgba(ctx, 0x000000, 0.35);
+    cairo_set_line_width(ctx, 1);
+    card_path(ctx, left + 0.5, top + 0.5, wide - 1, high - 1);
     cairo_stroke(ctx);
 }
 
@@ -427,10 +605,7 @@ static void draw_body(cairo_t *ctx, const intvsession_control *ctl)
         round_rect(ctx, left, top, wide, high, 0.4 * SCALE);
         cairo_fill(ctx);
     } else if (!strcmp(label, "Card")) {
-        set_rgb(ctx, INTVSESSION_CARD_EDGE_RGB);
-        cairo_set_line_width(ctx, 1.2);
-        round_rect(ctx, left, top, wide, high, 0.5 * SCALE);
-        cairo_stroke(ctx);
+        draw_card(ctx, ctl);
     } else if (!strcmp(label, "Ring")) {
         draw_ring(ctx, ctl);
     } else if (!strcmp(label, "Console")) {
@@ -491,6 +666,50 @@ static void draw_binding(cairo_t *ctx, intvsession_key_mapping target, double ce
         text_fit(ctx, pad, centre_x, top + high * 0.88, wide, key_size * 0.85,
                  CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     }
+}
+
+/* A key under an overlay card: the card shows the key, so only what is on it
+ * is drawn: held, a translucent accent fill and the ring; picked in Map, the
+ * ring; bindings on a dark backing. */
+static void draw_card_key(cairo_t *ctx, const intvsession_control *ctl, gboolean held,
+                          gboolean picked, double alpha)
+{
+    const double left = to_x(ctl->x), top = to_y(ctl->y);
+    const double wide = ctl->w * SCALE, high = ctl->h * SCALE;
+    const double radius = 0.4 * SCALE, ring = 0.18 * SCALE;
+
+    cairo_push_group(ctx);
+    if (held) {
+        set_rgba(ctx, INTVSESSION_HELD_RGB, 0.45);
+        round_rect(ctx, left, top, wide, high, radius);
+        cairo_fill(ctx);
+    }
+    if (held || picked) {
+        set_rgb(ctx, INTVSESSION_HELD_RGB);
+        cairo_set_line_width(ctx, ring);
+        round_rect(ctx, left + ring / 2, top + ring / 2, wide - ring, high - ring,
+                   radius - ring / 2);
+        cairo_stroke(ctx);
+    }
+    if (bindings_on()) {
+        char key[64], pad[64];
+        const double inset = 0.22 * SCALE;
+        binding_text(intvsession_control_target(ctl), key, sizeof key, pad, sizeof pad);
+        set_rgba(ctx, 0x000000, 0.65);
+        round_rect(ctx, left + inset, top + high * (pad[0] ? 0.42 : 0.56), wide - 2 * inset,
+                   high * (pad[0] ? 0.52 : 0.38), 0.25 * SCALE);
+        cairo_fill(ctx);
+        set_rgb(ctx, INTVSESSION_LEGEND_RGB);
+        text_fit(ctx, key, left + wide / 2, top + high * (pad[0] ? 0.58 : 0.75),
+                 wide - 2 * inset - 4, 8, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        if (pad[0]) {
+            set_rgb(ctx, 0xC8C8CE);
+            text_fit(ctx, pad, left + wide / 2, top + high * 0.82, wide - 2 * inset - 4, 7,
+                     CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+        }
+    }
+    cairo_pop_group_to_source(ctx);
+    cairo_paint_with_alpha(ctx, alpha);
 }
 
 /* A keypad key: black face, red outline, white legend. Held (or picked) it is
@@ -707,10 +926,15 @@ static void draw_all(GtkDrawingArea *area, cairo_t *ctx, int width, int height, 
         case INTVSESSION_CTL_BODY:
             draw_body(ctx, ctl);
             break;
-        case INTVSESSION_CTL_KEY:
-            lit = lit || ((intvsession_buttons_held(g_session, (intvsession_pad_side)ctl->side) >> ctl->target) & 1);
-            draw_keypad_key(ctx, ctl, lit, alpha);
+        case INTVSESSION_CTL_KEY: {
+            const gboolean held =
+                (intvsession_buttons_held(g_session, (intvsession_pad_side)ctl->side) >> ctl->target) & 1;
+            if (side_card(ctl->side))
+                draw_card_key(ctx, ctl, held, picked, alpha);
+            else
+                draw_keypad_key(ctx, ctl, lit || held, alpha);
             break;
+        }
         case INTVSESSION_CTL_ACTION:
             lit = lit || ((intvsession_buttons_held(g_session, (intvsession_pad_side)ctl->side) >> ctl->target) & 1);
             draw_tab(ctx, ctl, lit, alpha);
@@ -766,6 +990,11 @@ static gboolean tick_cb(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
         release_pointer();
         relayout();
         g_pad_generation = (unsigned)-1;
+        g_overlay_generation = ~0u;
+    }
+    if (intvsession_overlay_generation(g_session) != g_overlay_generation) {
+        g_overlay_generation = intvsession_overlay_generation(g_session);
+        refresh_overlay();
     }
     signature = paint_signature();
     if (signature != g_last_signature) {
@@ -1202,6 +1431,7 @@ static void on_window_map(GtkWidget *widget, gpointer data)
 {
     (void)widget; (void)data;
     release_pointer();
+    g_overlay_generation = ~0u;
     if (!g_info_timer)
         g_info_timer = g_timeout_add(250, info_tick, NULL);
 }
@@ -1225,6 +1455,14 @@ static void on_destroy(GtkWidget *widget, gpointer data)
     g_capture_timer = g_info_timer = 0;
     g_window = NULL;
     g_area = NULL;
+    g_overlay_list = NULL;
+    g_overlay_drop = g_overlay_check = NULL;
+    g_overlay_generation = ~0u;
+    {
+        int idx;
+        for (idx = 0; idx < 4; idx++)
+            drop_card(&g_cards[idx]);
+    }
     g_pad_rows = 0;
     g_map_state = MAP_IDLE;
     g_ecs = -1;
@@ -1240,7 +1478,8 @@ static GtkWidget *plain_button(const char *label, GCallback callback, gpointer d
 
 static void build_window(GtkWindow *parent)
 {
-    GtkWidget *root, *caption, *systemrow, *maprow, *toolbar, *header, *padtitle, *padscroll;
+    GtkWidget *root, *caption, *systemrow, *maprow, *overlayrow, *toolbar, *header, *padtitle,
+              *padscroll;
     GtkEventController *keys, *focus;
     GtkGesture *drag;
     int action;
@@ -1321,6 +1560,35 @@ static void build_window(GtkWindow *parent)
     gtk_box_append(GTK_BOX(maprow), g_defaults_button);
     gtk_box_append(GTK_BOX(maprow), g_show_check);
     gtk_box_append(GTK_BOX(root), maprow);
+
+    /* the overlay card: on or off, and this game's pick */
+    overlayrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(overlayrow, GTK_ALIGN_CENTER);
+    g_overlay_check = gtk_check_button_new_with_label("Show overlay");
+    g_show_overlay = intvsession_get_int(g_session, "controllers_show_overlay", 1) != 0;
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(g_overlay_check), g_show_overlay);
+    gtk_widget_set_focus_on_click(g_overlay_check, FALSE);
+    g_signal_connect(g_overlay_check, "toggled", G_CALLBACK(on_overlay_toggled), NULL);
+    gtk_box_append(GTK_BOX(overlayrow), g_overlay_check);
+    {
+        GtkWidget *label = gtk_label_new("Overlay");
+        const int cards = intvsession_overlay_count();
+        int card;
+        gtk_widget_add_css_class(label, "dim-label");
+        gtk_box_append(GTK_BOX(overlayrow), label);
+        g_overlay_list = gtk_string_list_new((const char *const[]){ "Automatic", "None", NULL });
+        for (card = 0; card < cards; card++)
+            gtk_string_list_append(g_overlay_list, intvsession_overlay_title(card));
+        g_overlay_drop = gtk_drop_down_new(G_LIST_MODEL(g_overlay_list),
+                                           gtk_property_expression_new(GTK_TYPE_STRING_OBJECT,
+                                                                       NULL, "string"));
+        gtk_drop_down_set_enable_search(GTK_DROP_DOWN(g_overlay_drop), TRUE);
+        gtk_widget_set_focus_on_click(g_overlay_drop, FALSE);
+        gtk_widget_set_size_request(g_overlay_drop, 260, -1);
+        g_signal_connect(g_overlay_drop, "notify::selected", G_CALLBACK(on_overlay_selected), NULL);
+        gtk_box_append(GTK_BOX(overlayrow), g_overlay_drop);
+    }
+    gtk_box_append(GTK_BOX(root), overlayrow);
 
     g_map_hint = gtk_label_new("");
     gtk_widget_add_css_class(g_map_hint, "dim-label");

@@ -220,12 +220,34 @@ Under the picture are buttons for **Reset to CONFIG** and **Stop in debugger**,
 which the console itself does not have. Each gamepad plugged in has a row to pick
 which hand controller it plays, and **Map**, **Clear**, **Defaults** and **Show bindings**
 change and show the controls (see
-[Changing the controls](#changing-the-controls)). The action buttons are crossed
+[Changing the controls](#changing-the-controls)). **Show overlay** and
+**Overlay** are for the game's keypad card (see [Overlay cards](#overlay-cards)). The action buttons are crossed
 as jzIntv crosses them (see [Controllers and keys](#controllers-and-keys)).
 
 The console reads its controllers continuously, so a control is *held*, not
 pulsed, as the plastic one is. Keys typed in the Controllers window go to the
 console too. Switching to another window lets go of everything the mouse holds.
+
+## Overlay cards
+
+Most Intellivision games came with a plastic overlay card that slid over each
+controller's keypad and named what the keys do. When a game that had one is
+running, the Controllers window lays its card over the keypads, and the keys are
+pressed through it as on the real controller: a held key lights green over the
+card. The handsets are drawn at their real size so the card's printed keys sit on
+the keys.
+
+The game is recognised when FujiNet loads it: by the cartridge image itself
+(its CRC), or else by its file name, so `NFL_Football.rom` gets the NFL Football
+card. CONFIG has no card. A few games had a different card for each hand; the
+right hand controller shows the right one.
+
+- **Show overlay** turns the cards off and on.
+- **Overlay** shows the card the game was recognised as (*Automatic*), and picks
+  *None* or any other card for the game that is running. The pick is kept for
+  that game. It is greyed out until a game is running.
+
+203 cards come with the app: scans of the originals (see `COMPLIANCE.md`).
 
 <!-- context: ecskbd -->
 # ECS Keyboard window
@@ -371,8 +393,10 @@ The ROMs page lists the ROMs the console needs and whether each is imported:
 
 The settings file is `settings.ini` (see [Files and folders](#files-and-folders)).
 Each setting above names its key. The others are `cart` (the opened cartridge),
-`sym_dir` (where the debugger last loaded symbols from), `controllers_show_bindings`
-and `bindings` (the controls that differ from the defaults).
+`sym_dir` (where the debugger last loaded symbols from), `controllers_show_bindings`,
+`controllers_show_overlay` (**Show overlay**), `overlay_pick:` and a game (the
+card picked for it, see [Overlay cards](#overlay-cards)) and `bindings` (the
+controls that differ from the defaults).
 
 <!-- context: prefs/Input -->
 ## Input settings

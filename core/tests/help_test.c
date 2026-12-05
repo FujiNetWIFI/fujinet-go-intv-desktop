@@ -41,6 +41,7 @@ static const char *const labels[] = {
 static const char *const settings_keys[] = {
     "ecs", "ivoice", "video_standard", "keyboard_mode", "fujinet_external", "fujinet_external_addr", "cart",
     "sym_dir", "bindings", "pad_assign", "enable_gamepad", "controllers_show_bindings",
+    "controllers_show_overlay", "overlay_pick:",
 };
 
 /* The app's shortcuts, as a PC and as a Mac shows them. */

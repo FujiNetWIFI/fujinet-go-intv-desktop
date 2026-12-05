@@ -17,6 +17,9 @@
 #ifndef INTV_HOST_H
 #define INTV_HOST_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -128,6 +131,25 @@ void intv_host_set_thread_hook(void (*hook)(void));
  * tools/jzintv/jzintv-fujinet.patch. A host that never calls this (Android)
  * gets no callback. Pass NULL to clear. */
 void intv_host_set_post_init_hook(void (*hook)(void));
+
+/* ---- the FujiNet boot watch (the keypad overlay cards) -------------------
+ * intv_host_frame_watch runs on the emulator thread at the top of every
+ * frame (gfx_desktop.c's gfx_refresh). It reads the FujiNet mailbox and,
+ * on the frame a push has mapped and reset into the new game (or the pushed
+ * image changes after that, intv_cartid.h's intv_boot_edge), calls the boot
+ * hook with the pushed image and the CONFIG client's boot path (printable
+ * ASCII only, "" if none). The hook runs on the emulator thread, with the
+ * image valid only for the call: copy what you need, do nothing slow. The
+ * hook pointer has its own lock, held across the call, so clearing it
+ * (NULL) returns only once no call is in flight. Reads src/fujinet; never
+ * changes it. */
+typedef void (*intv_host_boot_hook)(const uint8_t *image, size_t len,
+                                    const char *boot_path, void *ctx);
+void intv_host_set_boot_hook(intv_host_boot_hook hook, void *ctx);
+/* Clears the hook only if ctx is still the one set (a session freeing its
+ * own hook never removes a newer session's). */
+void intv_host_clear_boot_hook(void *ctx);
+void intv_host_frame_watch(void);
 
 /* ---- direct pad injection -------------------------------------------------
  * jzIntv's keyboard/joystick bindings (src/cfg/mapping.c) work by writing a

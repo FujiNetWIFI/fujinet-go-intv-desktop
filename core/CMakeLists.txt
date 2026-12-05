@@ -174,6 +174,7 @@ list(APPEND JZINTV_CORE_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/jzintv/intv_frame.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/jzintv/intv_audio.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/jzintv/intv_host.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/jzintv/intv_cartid.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/debugger/debugger.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/debugger/expr.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/debugger/fujitrace.c"
@@ -292,6 +293,36 @@ add_custom_command(
   COMMENT "Help"
   VERBATIM)
 
+# The keypad overlay cards (data/overlays/, see its README.md and
+# COMPLIANCE.md): the JPGs and the manifest, generated into one C file of
+# string literals (a brace list of 9 MB of bytes would take GCC a gigabyte).
+# WITH_INTV_OVERLAYS=OFF generates empty tables.
+set(INTV_OVERLAYS_C "${CMAKE_BINARY_DIR}/generated/overlays_embedded.c")
+if(WITH_INTV_OVERLAYS)
+  file(GLOB INTV_OVERLAY_JPGS CONFIGURE_DEPENDS
+       "${CMAKE_SOURCE_DIR}/data/overlays/*.jpg")
+  set(_overlay_args
+      --manifest "${CMAKE_SOURCE_DIR}/data/overlays/manifest.tsv"
+      --dir "${CMAKE_SOURCE_DIR}/data/overlays")
+  set(_overlay_deps "${CMAKE_SOURCE_DIR}/data/overlays/manifest.tsv"
+      ${INTV_OVERLAY_JPGS})
+else()
+  set(_overlay_args --none)
+  set(_overlay_deps "")
+endif()
+add_custom_command(
+  OUTPUT "${INTV_OVERLAYS_C}"
+  COMMAND "${Python3_EXECUTABLE}" -I
+          "${CMAKE_SOURCE_DIR}/tools/overlays/embed-overlays.py"
+          "${INTV_OVERLAYS_C}" ${_overlay_args}
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/overlays/embed-overlays.py"
+          ${_overlay_deps}
+  COMMENT "Keypad overlay cards (WITH_INTV_OVERLAYS=${WITH_INTV_OVERLAYS})"
+  VERBATIM)
+add_library(intv_overlay_data STATIC "${INTV_OVERLAYS_C}")
+target_include_directories(intv_overlay_data PRIVATE src)
+target_compile_options(intv_overlay_data PRIVATE -w)
+
 add_library(intv_session STATIC
   src/settings.c
   src/paths.c
@@ -310,8 +341,16 @@ add_library(intv_session STATIC
   src/media.c
   src/zipread.c
   src/help.c
+  src/overlay.c
+  src/stb_image_impl.c
   "${INTV_HELP_C}"
 )
+# stb_image is third party, kept as released: no warnings from it.
+set_source_files_properties(src/stb_image_impl.c PROPERTIES COMPILE_OPTIONS "-w")
+target_include_directories(intv_session PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
+  "${CMAKE_CURRENT_SOURCE_DIR}/jzintv")
+target_link_libraries(intv_session PRIVATE intv_overlay_data)
 set_target_properties(intv_session PROPERTIES C_STANDARD 11)
 target_include_directories(intv_session PRIVATE src)
 # zlib inflates the deflated entries of a BIOS or cartridge zip (MAME's intv
@@ -393,6 +432,11 @@ target_include_directories(ecs_scan_test PRIVATE src)
 add_executable(hwopts_test tests/hwopts_test.c)
 target_link_libraries(hwopts_test jzintv_core)
 target_include_directories(hwopts_test PRIVATE src)
+
+# The keypad overlay cards: bundle decode, recognition, the pick. No ROMs.
+add_executable(overlay_test tests/overlay_test.c)
+target_link_libraries(overlay_test intv_session)
+target_include_directories(overlay_test PRIVATE src)
 
 add_executable(session_test tests/session_test.c)
 target_link_libraries(session_test intv_session)
@@ -545,6 +589,7 @@ add_test(NAME ecs_scan COMMAND ecs_scan_test)
 add_test(NAME ecs_key_event COMMAND ecs_key_event_test)
 add_test(NAME hwopts COMMAND hwopts_test)
 add_test(NAME session COMMAND session_test)
+add_test(NAME overlay COMMAND overlay_test)
 add_test(NAME keymap COMMAND keymap_test)
 add_test(NAME bindings COMMAND bindings_test)
 add_test(NAME audio COMMAND audio_test)

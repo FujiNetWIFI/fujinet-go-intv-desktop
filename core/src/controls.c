@@ -26,14 +26,38 @@
 
 /* ---- the handsets (layout units) ---------------------------------------------- */
 
+/* The handset is drawn at true size, in millimetres turned into u: the
+ * overlay card (55.6 x 90.4 mm) has to lie on the keys as on the real
+ * keypad, so the keys are the card's key squares. */
+#define MM(v)       ((float)(v) / INTVSESSION_MM_PER_U)
+
 #define CAPTION_H    2.0f    /* the caption row: text 1.2, the cable 0.8 */
-#define BODY_W      10.0f
-#define BODY_H      20.0f
-#define SLOT_W      11.0f    /* a handset with its side tabs and margin */
-#define SLOT_PITCH  12.0f
+#define BODY_W_MM   66.0f    /* the Intellivision II handset, from photos */
+#define BODY_H_MM  140.0f
+#define BODY_W      MM(BODY_W_MM)
+#define BODY_H      MM(BODY_H_MM)
+#define SLOT_W      13.7f    /* a handset with its side tabs and margin */
+#define SLOT_PITCH  14.7f
 #define CONSOLE_GAP  0.8f
 #define CONSOLE_H    4.5f
 #define LAYOUT_H    (CAPTION_H + BODY_H + CONSOLE_GAP + CONSOLE_H)
+
+/* The overlay card and its key squares (card-relative mm), DESIGN-intv.md:
+ * 11.4 mm keys, columns' left edges at 7.60 / 21.50 / 35.40, rows' top edges
+ * at 26.25 / 41.23 / 56.21 / 71.18. The card sits centred, 2.5 mm below the
+ * body's top; the cream ring 1.5 mm below the card. */
+#define CARD_W_MM   55.6f
+#define CARD_H_MM   90.4f
+#define CARD_X_MM   ((BODY_W_MM - CARD_W_MM) / 2.0f)
+#define CARD_Y_MM    2.5f
+#define KEY_MM      11.4f
+#define PLATE_MM     3.0f    /* the black plate: the key grid + 3 mm */
+#define RING_R_MM   19.0f
+#define DISC_R_MM   16.5f
+#define RING_Y_MM   (CARD_Y_MM + CARD_H_MM + 1.5f + RING_R_MM)   /* centre */
+
+static const float k_col_mm[3] = { 7.60f, 21.50f, 35.40f };
+static const float k_row_mm[4] = { 26.25f, 41.23f, 56.21f, 71.18f };
 
 #define KEY_R   0.4f   /* corner radius of a keypad key */
 #define TAB_R   0.3f
@@ -66,11 +90,12 @@ static void add(layout *lay, int kind, const char *label, const char *legend,
     ctl->x = x; ctl->y = y; ctl->w = w; ctl->h = h;
 }
 
-/* One Intellivision II handset, its body's top-left at (body_x, CAPTION_H). In
- * body-local units: the keypad plate 1.2..8.8 x 2.4..11.6 holding 12 keys of
- * 2.2 x 1.9 on a 2.45 x 2.2 pitch; the disc centred (5.0, 16.0), black pad
- * radius 2.8 in a cream ring of radius 3.3; the side tabs 1.8 u tall, upper at
- * y 6.0 and lower at y 8.8. */
+/* One Intellivision II handset, its body's top-left at (body_x, CAPTION_H),
+ * 66 x 140 mm. The overlay card (55.6 x 90.4 mm) centred 2.5 mm below the
+ * top; the 12 keys (11.4 mm squares) on the card's key squares, inside the
+ * black keypad plate; the disc (16.5 mm radius) in its cream ring (19 mm)
+ * 1.5 mm below the card; the side tabs 1.2 x 1.8 u, centred on the second
+ * and third key rows, reaching 0.4 u past the body. */
 static void add_handset(layout *lay, int side, float slot_x)
 {
     static const char *const k_caption[4] = {
@@ -83,38 +108,51 @@ static void add_handset(layout *lay, int side, float slot_x)
         { { "clear", INTVSESSION_KEY_CLEAR }, { "0", INTVSESSION_KEY_0 },
           { "enter", INTVSESSION_KEY_ENTER } },
     };
-    const float body_x = slot_x + 0.5f;     /* the body; the tabs reach 0.4 u past it */
+    const float body_x = slot_x + (SLOT_W - BODY_W) / 2.0f;  /* the tabs reach 0.4 u past it */
     const float body_y = CAPTION_H;
+    const float card_x = body_x + MM(CARD_X_MM);
+    const float card_y = body_y + MM(CARD_Y_MM);
+    const float ring_cx = body_x + BODY_W / 2.0f;
+    const float ring_cy = body_y + MM(RING_Y_MM);
+    const float tab_h = 1.8f;
     int row, col;
 
     add(lay, INTVSESSION_CTL_CAPTION, k_caption[side], NULL, side, -1,
         slot_x, 0.0f, SLOT_W, 1.2f);
     add(lay, INTVSESSION_CTL_BODY, "Cable", NULL, side, -1,
-        body_x + 4.5f, body_y - 0.8f, 1.0f, 0.9f);
+        ring_cx - 0.5f, body_y - 0.8f, 1.0f, 0.9f);
     add(lay, INTVSESSION_CTL_BODY, "Handset", NULL, side, -1, body_x, body_y, BODY_W, BODY_H);
     add(lay, INTVSESSION_CTL_BODY, "Keypad", NULL, side, -1,
-        body_x + 1.2f, body_y + 2.4f, 7.6f, 9.2f);
-    add(lay, INTVSESSION_CTL_BODY, "Card", "overlay card edge", side, -1,
-        body_x + 1.0f, body_y + 2.2f, 8.0f, 9.6f);
+        card_x + MM(k_col_mm[0] - PLATE_MM), card_y + MM(k_row_mm[0] - PLATE_MM),
+        MM(k_col_mm[2] - k_col_mm[0] + KEY_MM + 2.0f * PLATE_MM),
+        MM(k_row_mm[3] - k_row_mm[0] + KEY_MM + 2.0f * PLATE_MM));
+    add(lay, INTVSESSION_CTL_BODY, "Card", "overlay card", side, -1,
+        card_x, card_y, MM(CARD_W_MM), MM(CARD_H_MM));
     for (row = 0; row < 4; row++)
         for (col = 0; col < 3; col++)
             add(lay, INTVSESSION_CTL_KEY, k_keys[row][col].label, NULL, side,
                 k_keys[row][col].key,
-                body_x + 1.45f + (float)col * 2.45f, body_y + 2.75f + (float)row * 2.2f,
-                2.2f, 1.9f);
+                card_x + MM(k_col_mm[col]), card_y + MM(k_row_mm[row]),
+                MM(KEY_MM), MM(KEY_MM));
     add(lay, INTVSESSION_CTL_BODY, "Ring", NULL, side, -1,
-        body_x + 1.7f, body_y + 12.7f, 6.6f, 6.6f);
+        ring_cx - MM(RING_R_MM), ring_cy - MM(RING_R_MM),
+        MM(2.0f * RING_R_MM), MM(2.0f * RING_R_MM));
     add(lay, INTVSESSION_CTL_DISC, "DISC", "16 directions", side, -1,
-        body_x + 2.2f, body_y + 13.2f, 5.6f, 5.6f);
+        ring_cx - MM(DISC_R_MM), ring_cy - MM(DISC_R_MM),
+        MM(2.0f * DISC_R_MM), MM(2.0f * DISC_R_MM));
     /* the side tabs: the two upper ones are the same Top signal */
-    add(lay, INTVSESSION_CTL_ACTION, "T", "top button", side,
-        INTVSESSION_ACTION_TOP, body_x - 0.4f, body_y + 6.0f, 1.2f, 1.8f);
-    add(lay, INTVSESSION_CTL_ACTION, "T", "top button", side,
-        INTVSESSION_ACTION_TOP, body_x + BODY_W - 0.8f, body_y + 6.0f, 1.2f, 1.8f);
-    add(lay, INTVSESSION_CTL_ACTION, "L", "lower left button", side,
-        INTVSESSION_ACTION_LOWER_LEFT, body_x - 0.4f, body_y + 8.8f, 1.2f, 1.8f);
-    add(lay, INTVSESSION_CTL_ACTION, "R", "lower right button", side,
-        INTVSESSION_ACTION_LOWER_RIGHT, body_x + BODY_W - 0.8f, body_y + 8.8f, 1.2f, 1.8f);
+    {
+        const float upper = card_y + MM(k_row_mm[1] + KEY_MM / 2.0f) - tab_h / 2.0f;
+        const float lower = card_y + MM(k_row_mm[2] + KEY_MM / 2.0f) - tab_h / 2.0f;
+        add(lay, INTVSESSION_CTL_ACTION, "T", "top button", side,
+            INTVSESSION_ACTION_TOP, body_x - 0.4f, upper, 1.2f, tab_h);
+        add(lay, INTVSESSION_CTL_ACTION, "T", "top button", side,
+            INTVSESSION_ACTION_TOP, body_x + BODY_W - 0.8f, upper, 1.2f, tab_h);
+        add(lay, INTVSESSION_CTL_ACTION, "L", "lower left button", side,
+            INTVSESSION_ACTION_LOWER_LEFT, body_x - 0.4f, lower, 1.2f, tab_h);
+        add(lay, INTVSESSION_CTL_ACTION, "R", "lower right button", side,
+            INTVSESSION_ACTION_LOWER_RIGHT, body_x + BODY_W - 0.8f, lower, 1.2f, tab_h);
+    }
 }
 
 /* The console strip under the handsets, `width` wide: the black label band

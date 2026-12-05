@@ -46,6 +46,7 @@ option(WITH_WEBVIEW "Embed the FujiNet web UI (WebKitGTK / QtWebEngine)" ON)
 #
 # See COMPLIANCE.md.
 option(WITH_INTV_ROMS "Embed the Mattel EXEC/GROM (see COMPLIANCE.md)" ON)
+option(WITH_INTV_OVERLAYS "Bundle the keypad overlay cards (data/overlays/, see COMPLIANCE.md)" ON)
 
 # Included here, at the top of the tree, so every subdirectory sees the
 # *variables* it defines: GNUInstallDirs caches CMAKE_INSTALL_DATADIR as an

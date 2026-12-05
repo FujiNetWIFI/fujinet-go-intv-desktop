@@ -19,6 +19,7 @@
 #include "input_merge.h"
 #include "intv_host.h"
 #include "intvdebug.h"
+#include "overlay.h"
 #include "session_internal.h"
 
 /* Both fixed at 48000 (config.h's DEFAULT_AUDIO_HZ on every desktop
@@ -48,6 +49,7 @@ intvsession *intvsession_new(const intvsession_paths *paths)
      * in the store. */
     bindings_init(s);
     s->fujinet_port = INTVSESSION_BOIP_PORT;
+    overlay_init(s);
     return s;
 }
 
@@ -56,6 +58,7 @@ void intvsession_free(intvsession *s)
     if (!s)
         return;
     intvsession_stop(s);
+    overlay_free(s);
     settings_free_all(s);
     pthread_mutex_destroy(&s->pad_event_mtx);
     free(s);
@@ -289,8 +292,13 @@ int intvsession_start(intvsession *s, const intvsession_start_opts *opts)
         .pal = opts->video == INTVSESSION_VIDEO_PAL,
         .cart_path = opts->cart_path,
     };
+    /* Which game, for the keypad overlay card: the cart file, or none
+     * (CONFIG) until a FujiNet push. Before the thread, so a push can only
+     * come after. */
+    overlay_on_start(s, opts->cart_path);
     if (intv_host_start(&host_opts) != 0) {
         session_set_error(s, "failed to start the emulator thread");
+        overlay_on_stop(s);
         fujinet_stop(s);
         return -1;
     }
@@ -311,6 +319,7 @@ void intvsession_stop(intvsession *s)
     intv_host_stop();
     fujinet_stop(s);
     input_clear_all();
+    overlay_on_stop(s);
     s->fujinet_external = 0;
 }
 

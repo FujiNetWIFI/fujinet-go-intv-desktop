@@ -86,6 +86,24 @@ struct intvsession {
         uint32_t host_key;
         uint16_t key;      /* an intvsession_ecs_key */
     } ecs_held[16];
+
+    /* ---- keypad overlay cards (overlay.c) ---------------------------------
+     * The game as recorded by a start or a FujiNet push (the push from the
+     * emulator thread), and what the UI thread last resolved it to. All
+     * under overlay_mtx. */
+    pthread_mutex_t overlay_mtx;
+    unsigned overlay_epoch;       /* bumped by each start, stop and push */
+    unsigned overlay_resolved;    /* the epoch the fields below are for */
+    unsigned overlay_gen;         /* intvsession_overlay_generation */
+    int overlay_has_game;
+    uint32_t overlay_crc, overlay_bin_crc;
+    char overlay_name[256];       /* the boot path or cart file */
+    int overlay_forced;           /* INTV_OVERLAY's card, -1 none, -2 unset */
+    int overlay_shown_game;       /* resolved: a game (or forced) */
+    int overlay_auto;             /* resolved: the automatic card or -1 */
+    int overlay_choice;           /* resolved: the pick */
+    int overlay_card;             /* resolved: the card in effect or -1 */
+    char overlay_key[300];        /* the pick's settings key, "" no game */
 };
 
 void settings_init(struct intvsession *s);

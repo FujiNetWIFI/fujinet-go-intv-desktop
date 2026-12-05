@@ -49,7 +49,7 @@ int main(void)
 
     check(lay2 && lay4 && count2 > 40 && count4 > count2, "both layouts exist, ECS adds handsets");
     check(h2 == h4, "the height is the same with the ECS on and off");
-    check(w4 > w2 && fabsf(w2 - 23.0f) < 0.01f && fabsf(w4 - 47.0f) < 0.01f, "two handsets 23 u wide, four 47 u");
+    check(w4 > w2 && fabsf(w2 - 28.4f) < 0.01f && fabsf(w4 - 57.8f) < 0.01f, "two handsets 28.4 u wide, four 57.8 u");
     check(lay2 == intvsession_controls_layout(0, NULL, NULL, NULL), "the table is static");
 
     /* everything lies inside the extent */
@@ -104,7 +104,8 @@ int main(void)
               right_tab->x + right_tab->w > body->x + body->w &&
               right_tab->x + right_tab->w < body->x + body->w + 0.5f,
               "the side tabs protrude 0.4 u past the body on both edges");
-        check(body && fabsf(body->w - 10.0f) < 0.001f && fabsf(body->h - 20.0f) < 0.001f, "the body is 10 x 20 u");
+        check(body && fabsf(body->w * INTVSESSION_MM_PER_U - 66.0f) < 0.01f &&
+              fabsf(body->h * INTVSESSION_MM_PER_U - 140.0f) < 0.01f, "the body is 66 x 140 mm");
     }
 
     /* the disc: a circle, 16 sectors, a dead centre */
@@ -118,7 +119,8 @@ int main(void)
         ctr_x = disc->x + disc->w * 0.5f;
         ctr_y = disc->y + disc->h * 0.5f;
         rad = disc->w * 0.5f;
-        check(fabsf(rad - 2.8f) < 0.001f && fabsf(disc->w - disc->h) < 0.001f, "the disc's hit radius is 2.8 u");
+        check(fabsf(rad * INTVSESSION_MM_PER_U - 16.5f) < 0.01f && fabsf(disc->w - disc->h) < 0.001f,
+              "the disc's hit radius is 16.5 mm");
         check(intvsession_controls_hit(1, ctr_x, ctr_y) == (int)(disc - lay4), "the centre is the disc");
         check(intvsession_controls_disc_dir(disc, ctr_x, ctr_y) == -1, "the dead centre is no direction");
         check(intvsession_controls_disc_dir(disc, ctr_x + rad * 0.2f, ctr_y) == -1, "inside 22% is still the dead centre");
@@ -144,8 +146,55 @@ int main(void)
                           (int)(key5 - lay2) &&
               intvsession_controls_hit(0, key5->x + 0.5f, key5->y + key5->h * 0.5f) == (int)(key5 - lay2),
               "a key's corner is rounded off, its edge middle is in");
-        check(key5 && key5->w >= 2.1f && key5->h >= 1.8f, "key cells are 2.2 x 1.9 u");
+        check(key5 && fabsf(key5->w * INTVSESSION_MM_PER_U - 11.4f) < 0.01f &&
+              fabsf(key5->w - key5->h) < 0.001f && key5->w * 17.0f >= 36.0f,
+              "keys are 11.4 mm squares, >= 36 px at 17 px/u");
     }
+
+    /* the overlay card: true size, the keys on its key squares, above the ring */
+    for (side = 0; side < 4; side++) {
+        const intvsession_control *card = NULL, *body = NULL, *ring = NULL, *plate = NULL;
+        int inside = 1;
+        for (idx = 0; idx < count4; idx++) {
+            if (lay4[idx].kind != INTVSESSION_CTL_BODY || lay4[idx].side != side)
+                continue;
+            if (!strcmp(lay4[idx].label, "Card")) card = &lay4[idx];
+            if (!strcmp(lay4[idx].label, "Handset")) body = &lay4[idx];
+            if (!strcmp(lay4[idx].label, "Ring")) ring = &lay4[idx];
+            if (!strcmp(lay4[idx].label, "Keypad")) plate = &lay4[idx];
+        }
+        check(card && body && ring && plate, "card, body, ring and plate on every handset");
+        if (!card || !body || !ring || !plate)
+            continue;
+        check(fabsf(card->w / card->h - 55.6f / 90.4f) < 0.001f &&
+              fabsf(card->w * INTVSESSION_MM_PER_U - 55.6f) < 0.01f, "the card is 55.6 x 90.4 mm");
+        check(card->x > body->x && card->y > body->y && card->x + card->w < body->x + body->w &&
+              card->y + card->h < body->y + body->h, "the card lies inside the body");
+        check(ring->y > card->y + card->h && ring->y + ring->h < body->y + body->h,
+              "the ring lies below the card, inside the body");
+        for (key = 0; key <= INTVSESSION_KEY_ENTER; key++) {
+            const intvsession_control *k = find(lay4, count4, INTVSESSION_CTL_KEY, side, key, 0);
+            if (!k || k->x < plate->x || k->y < plate->y || k->x + k->w > plate->x + plate->w ||
+                k->y + k->h > plate->y + plate->h || k->x < card->x || k->y < card->y ||
+                k->x + k->w > card->x + card->w || k->y + k->h > card->y + card->h)
+                inside = 0;
+        }
+        check(inside, "all 12 keys lie on the plate and the card");
+        {
+            const intvsession_control *k5 = find(lay4, count4, INTVSESSION_CTL_KEY, side, INTVSESSION_KEY_5, 0);
+            const intvsession_control *k1 = find(lay4, count4, INTVSESSION_CTL_KEY, side, INTVSESSION_KEY_1, 0);
+            const intvsession_control *ke = find(lay4, count4, INTVSESSION_CTL_KEY, side, INTVSESSION_KEY_ENTER, 0);
+            check(k5 && fabsf((k5->x - card->x) / card->w - 21.50f / 55.6f) < 0.001f &&
+                  fabsf((k5->y - card->y) / card->h - 41.23f / 90.4f) < 0.001f,
+                  "key 5 sits on the card's key square (21.50, 41.23 mm)");
+            check(k1 && ke && fabsf((k1->x - card->x) * INTVSESSION_MM_PER_U - 7.60f) < 0.01f &&
+                  fabsf((ke->y - card->y) * INTVSESSION_MM_PER_U - 71.18f) < 0.01f,
+                  "the key grid's corners match the card");
+        }
+    }
+    check(fabsf(INTVSESSION_CARD_RADIUS_TOP * INTVSESSION_MM_PER_U - 2.26f) < 0.001f &&
+          fabsf(INTVSESSION_CARD_RADIUS_BOTTOM * INTVSESSION_MM_PER_U - 9.0f) < 0.001f,
+          "card corner radii 2.26 and 9.0 mm");
 
     /* the console RESET is a Reset Game button, the rest of the strip is not a target */
     {

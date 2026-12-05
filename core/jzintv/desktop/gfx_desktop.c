@@ -27,6 +27,7 @@
 #include "file/file.h"
 
 #include "../intv_frame.h"
+#include "../intv_host.h"
 
 /* The Video tab's per-frame capture (intvvidcap.h) reads the STIC through
  * the machine struct, whose header chain is the same one the debugger uses. */
@@ -179,6 +180,10 @@ int gfx_set_title(gfx_t *gfx, const char *title)
 /* ======================================================================== */
 void gfx_refresh(gfx_t *const gfx)
 {
+    /* Before the early return below: a hidden or clean frame still
+     * watches for a finished FujiNet push (the keypad overlay cards). */
+    intv_host_frame_watch();
+
     if ((gfx->tot_frames++ & 31) == 0)
     {
         gfx->dirty |= 3;

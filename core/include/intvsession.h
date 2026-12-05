@@ -963,16 +963,19 @@ int         intvsession_fujinet_copy_log(intvsession *s, char *dst, int max);
 /* ---- the on-screen controllers ---------------------------------------------
  * One layout for every toolkit (DESIGN-intv.md), in layout units "u" from the
  * top-left, +y down: two Intellivision II handsets, four when ecs_on (sides 2
- * and 3 as "ECS 1" / "ECS 2"), over the console strip. Each handset slot is
- * 11 u wide with a 1 u gap, so the extent is 23 x 27.3 u (47 x 27.3 with ECS);
- * the HEIGHT is the same either way, so the window never changes height. Keep
- * the scale >= 17 px/u. The table is static, valid for the process, in PAINT
- * ORDER (later entries are drawn over earlier ones).
+ * and 3 as "ECS 1" / "ECS 2"), over the console strip. The handsets are
+ * true size, 1 u = INTVSESSION_MM_PER_U mm, so the overlay card lies on the
+ * keys (see the overlay section). Each handset slot is 13.7 u wide with a
+ * 1 u gap, so the extent is 28.4 x 34.2 u (57.8 x 34.2 with ECS); the HEIGHT
+ * is the same either way, so the window never changes height. Keep the scale
+ * >= 17 px/u (keys >= 36 px). The table is static, valid for the process, in
+ * PAINT ORDER (later entries are drawn over earlier ones).
  *
- * Per handset (body 10 x 20 u): CAPTION "Player 1" (in a 2 u row above),
+ * Per handset (body 66 x 140 mm): CAPTION "Player 1" (in a 2 u row above),
  * BODY "Cable", BODY "Handset", BODY "Keypad" (the black plate), BODY "Card"
- * (the overlay card's edge line), 12 KEY (1 2 3 / 4 5 6 / 7 8 9 / clear 0
- * enter), BODY "Ring" (the cream ring), DISC, and four ACTION tabs: the upper
+ * (the overlay card, 55.6 x 90.4 mm, corner radii INTVSESSION_CARD_RADIUS_TOP
+ * and _BOTTOM: its art when a card is shown, else only its edge line), 12 KEY
+ * (11.4 mm squares: 1 2 3 / 4 5 6 / 7 8 9 / clear 0 enter), BODY "Ring" (the cream ring), DISC, and four ACTION tabs: the upper
  * two (label "T", one each side) are BOTH ACTION_TOP, the lower left ("L") is
  * ACTION_LOWER_LEFT and the lower right ("R") is ACTION_LOWER_RIGHT; they
  * protrude 0.4 u beyond the body. Then the console strip: BODY "Console",
@@ -986,7 +989,7 @@ int         intvsession_fujinet_copy_log(intvsession *s, char *dst, int max);
  *    with intvsession_pointer_set(side, target, -1) / (side, -1, -1); lit
  *    while (intvsession_buttons_held(side) >> target) & 1. A KEY lights solid
  *    with the legend turned black; an ACTION tab by its ring.
- *  - DISC (round, hit radius 2.8 u = w / 2 about the centre, with the shared
+ *  - DISC (round, hit radius 16.5 mm = w / 2 about the centre, with the shared
  *    22% dead centre): press and drag; intvsession_controls_disc_dir(c, x, y)
  *    gives the sector 0-15 (or -1 in the centre) to feed
  *    intvsession_pointer_set(side, -1, dir). Light the wedge of
@@ -1032,6 +1035,64 @@ intvsession_key_mapping intvsession_control_target(const intvsession_control *ct
  * for any other kind. */
 int intvsession_controls_disc_dir(const intvsession_control *ctl, float x,
                                   float y);
+
+/* ---- keypad overlay cards ---------------------------------------------------
+ * The overlay card of the game that is running, drawn over each handset's
+ * keypad as on the real console (the card lies on the keypad; the keys are
+ * pressed through it). The cards are bundled (data/overlays/, 203 of them,
+ * none in a WITH_INTV_OVERLAYS=OFF build: count 0).
+ *
+ * The game is recognised when a FujiNet push finishes (or a cartridge file
+ * starts): by its CRC-32, then (for a .rom) by the CRC of the .bin it was
+ * made from, then by its file name (the CONFIG boot path), so a FujiNet
+ * netplay build called NFL_Football.rom gets the NFL Football card. CONFIG
+ * and an unknown game have no card. The INTV_OVERLAY environment variable
+ * (a card title, or 0x and a CRC) forces the automatic card, even in CONFIG:
+ * for screenshots and tests.
+ *
+ * The Controllers window polls intvsession_overlay_generation (it bumps
+ * whenever anything below changes), then asks intvsession_overlay_image for
+ * each side and decodes the image ids that changed. Its "Show overlay"
+ * switch is the frontend's (setting "controllers_show_overlay", default 1).
+ * The card follows the true-size handset geometry: its Card BODY is the
+ * card (55.6 x 90.4 mm), corner radii INTVSESSION_CARD_RADIUS_TOP/BOTTOM u,
+ * and every KEY rect lies on the card's key square. With a card drawn, a key
+ * has no face: a held key is the accent fill drawn translucent over the art.
+ * All of these are UI-thread calls. */
+#define INTVSESSION_MM_PER_U            5.2f
+#define INTVSESSION_CARD_RADIUS_TOP     (2.26f / INTVSESSION_MM_PER_U)
+#define INTVSESSION_CARD_RADIUS_BOTTOM  (9.0f / INTVSESSION_MM_PER_U)
+#define INTVSESSION_OVERLAY_AUTO  (-1)
+#define INTVSESSION_OVERLAY_NONE  (-2)
+
+/* The bundled cards, by index 0..count-1, sorted by title (case-insensitive);
+ * title is NULL past the end. */
+int         intvsession_overlay_count(void);
+const char *intvsession_overlay_title(int card);
+/* Bumps when the game, its automatic card, the pick, or the card in effect
+ * changes. Start a window's cached value at ~0u. */
+unsigned    intvsession_overlay_generation(intvsession *s);
+/* 1 while a game is running (copies its name, the boot path's or cart
+ * file's last part, into dst), 0 for CONFIG / off ("" in dst). */
+int         intvsession_overlay_game(intvsession *s, char *dst, int dstsz);
+/* The card the game was recognised as, or -1: "Automatic (<title>)". */
+int         intvsession_overlay_auto(intvsession *s);
+/* This game's pick: INTVSESSION_OVERLAY_AUTO, _NONE, or a card; remembered
+ * per game in the settings ("overlay_pick:<crc or name>"). choose returns 0,
+ * or -1 with no game running. */
+int         intvsession_overlay_choice(intvsession *s);
+int         intvsession_overlay_choose(intvsession *s, int choice);
+/* The card in effect (the pick, else the automatic card), or -1. */
+int         intvsession_overlay_card(intvsession *s);
+/* The image to draw on a side's handset, or -1. A few games have a different
+ * card for the right hand controller: sides 1 and 3 (Right, ECS Right) get
+ * it; 0 and 2 the left one. Ids are stable for the process. */
+int         intvsession_overlay_image(intvsession *s, int side);
+/* Decodes an image, cropped to the card: w x h XRGB8888 pixels (tightly
+ * packed, the frames' format), or NULL. Free with intvsession_overlay_free.
+ * Takes a few milliseconds: decode once per id and keep it. */
+uint32_t   *intvsession_overlay_decode(int image, int *w, int *h);
+void        intvsession_overlay_free(uint32_t *pixels);
 
 /* ---- the ECS keyboard (the F10 window) -------------------------------------
  * 48 physical keys in the order of the real keyboard (DESIGN-intv.md section

@@ -25,6 +25,7 @@
  */
 #include "intv_audio.h"
 #include "intv_frame.h"
+#include "intv_cartid.h"
 
 #include "config.h"
 #include "lzoe/lzoe.h"
@@ -153,6 +154,58 @@ void intv_host_set_thread_hook(void (*hook)(void))
 void intv_host_set_post_init_hook(void (*hook)(void))
 {
     fujinet_post_cfg_init = hook;
+}
+
+/* ---- the FujiNet boot watch (intv_host.h) ------------------------------ */
+
+static pthread_mutex_t s_boot_lock = PTHREAD_MUTEX_INITIALIZER;
+static intv_host_boot_hook s_boot_hook;
+static void *s_boot_ctx;
+/* Emulator thread only (reset by intv_host_start before the thread runs). */
+static intv_boot_edge_state s_boot_edge;
+
+void intv_host_set_boot_hook(intv_host_boot_hook hook, void *ctx)
+{
+    pthread_mutex_lock(&s_boot_lock);
+    s_boot_hook = hook;
+    s_boot_ctx = ctx;
+    pthread_mutex_unlock(&s_boot_lock);
+}
+
+void intv_host_clear_boot_hook(void *ctx)
+{
+    pthread_mutex_lock(&s_boot_lock);
+    if (s_boot_ctx == ctx)
+    {
+        s_boot_hook = NULL;
+        s_boot_ctx = NULL;
+    }
+    pthread_mutex_unlock(&s_boot_lock);
+}
+
+void intv_host_frame_watch(void)
+{
+    const fujinet_t *const fn = &intv.fujinet;
+    char path[sizeof(fn->last_boot_path)];
+    size_t i, n = 0;
+
+    if (!fn->periph.tick)
+        return;
+    if (!intv_boot_edge(&s_boot_edge,
+                        fn->ram[FUJI_MB_BOOT_STATE - FUJI_MB_BASE],
+                        fn->ram[FUJI_MB_BOOT_PCT - FUJI_MB_BASE],
+                        fn->rom_len, fn->rom_buf))
+        return;
+    /* The guest sent it: printable ASCII only. */
+    for (i = 0; i < sizeof(path) - 1 && fn->last_boot_path[i]; i++)
+        if (fn->last_boot_path[i] >= 0x20 && fn->last_boot_path[i] < 0x7F)
+            path[n++] = fn->last_boot_path[i];
+    path[n] = '\0';
+
+    pthread_mutex_lock(&s_boot_lock);
+    if (s_boot_hook)
+        s_boot_hook(fn->rom_buf, fn->rom_len, path, s_boot_ctx);
+    pthread_mutex_unlock(&s_boot_lock);
 }
 
 #ifdef _WIN32
@@ -409,6 +462,7 @@ int intv_host_start(const intv_host_opts *opts)
     pthread_mutex_unlock(&s_lock);
 
     intv_frame_reset();
+    memset(&s_boot_edge, 0, sizeof(s_boot_edge));
 
     if (pthread_create(&s_thread, NULL, thread_main, NULL) != 0)
     {

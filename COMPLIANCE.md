@@ -55,3 +55,26 @@ built as a shared library and `dlopen`'d at run time by
 `core/src/fujinet_runtime.c` (`-DWITH_FUJINET=OFF` skips building it, which
 `intv_session` tolerates at link time since the dependency is purely
 run-time).
+
+## Keypad overlay cards
+
+The Controllers window draws the running game's keypad overlay card over each
+handset (`data/overlays/`, embedded by `tools/overlays/embed-overlays.py`).
+
+- **The card images** (209 JPGs) are scans of the original overlay cards,
+  copied byte for byte from jzIntvImGui
+  (https://github.com/jenergy/jzIntvImGui, commit
+  `1565c4be2d4285b964b68605649cc386e83a1b12`). The artwork is the copyright of
+  its publishers: Mattel Electronics and its successors (Intellivision
+  Entertainment, Atari since 2024), and the third-party and homebrew
+  publishers. No licence covers it, and jzIntvImGui's MIT licence covers its
+  own code and data, not the art. The maintainer chose to bundle the cards in
+  the published builds. `-DWITH_INTV_OVERLAYS=OFF` builds without them (no
+  card is ever drawn).
+- **The manifest** (`data/overlays/manifest.tsv`, which game takes which card)
+  is derived from jzIntvImGui's `jzIntvImGui.default.ini` (MIT, notice in
+  `data/overlays/README.md`) and from jzIntv's `src/name/name_list.c` (public
+  domain).
+- **stb_image** (`core/third_party/stb/stb_image.h`, v2.34, commit
+  `1da9ade1e66195252114f5da497f244704a6c58d` of https://github.com/nothings/stb) decodes them:
+  public domain or MIT, at your choice.

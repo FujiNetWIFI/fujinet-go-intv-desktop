@@ -60,6 +60,7 @@
 #include "cfg/cfg.h"
 
 #include "roms_embedded.h"
+#include "../debugger/symbols.h"
 
 extern int jzintv_entry_point(int argc, char *argv[]);
 /* Defined by the post-cfg_init hunk of tools/jzintv/jzintv-fujinet.patch. */
@@ -121,27 +122,38 @@ int intv_host_provision_roms(const char *rom_dir)
  * file_read_rom16(f, 12*1024, cfg->ecs_img). */
 #define ECS_ROM_SIZE (12 * 1024 * 2)
 
-int intv_host_has_ecs_rom(const char *rom_dir)
+/* Size of <rom_dir>/<name>, or -1 if it isn't there. */
+static long rom_file_size(const char *rom_dir, const char *name)
 {
     char path[4096];
     FILE *f;
     long size;
 
     if (!rom_dir)
-        return 0;
+        return -1;
 
-    snprintf(path, sizeof(path), "%s/ecs.bin", rom_dir);
+    snprintf(path, sizeof(path), "%s/%s", rom_dir, name);
     f = fopen(path, "rb");
     if (!f)
-        return 0;
+        return -1;
     if (fseek(f, 0, SEEK_END) != 0)
     {
         fclose(f);
-        return 0;
+        return -1;
     }
     size = ftell(f);
     fclose(f);
-    return size == ECS_ROM_SIZE;
+    return size;
+}
+
+int intv_host_has_tutorvision_rom(const char *rom_dir)
+{
+    return rom_file_size(rom_dir, "wbexec.bin") == WBEXEC_ROM_SIZE;
+}
+
+int intv_host_has_ecs_rom(const char *rom_dir)
+{
+    return rom_file_size(rom_dir, "ecs.bin") == ECS_ROM_SIZE;
 }
 
 static void (*s_thread_hook)(void) = NULL;
@@ -313,8 +325,36 @@ int intv_host_start(const intv_host_opts *opts)
     if (intv_host_provision_roms(opts->rom_dir) != 0)
         return -1;
 
-    snprintf(exec_path, sizeof(exec_path), "%s/exec.bin", opts->rom_dir);
-    snprintf(grom_path, sizeof(grom_path), "%s/grom.bin", opts->rom_dir);
+    /* TutorVision: jzIntv's cfg.c switches to its INTV88 machine (STIC1A,
+     * 256-card GRAM, RAM to $04FF, WBEXEC at $2000-$2FFF) purely because the
+     * EXEC image is 16 KB, so the whole difference here is which files go
+     * to -e/-g. A TutorVision GROM is optional; the stock one works. */
+    if (opts->machine == INTV_MACHINE_TUTORVISION)
+    {
+        if (!intv_host_has_tutorvision_rom(opts->rom_dir))
+        {
+            fprintf(stderr, "intv_host: TutorVision selected but %s/wbexec.bin "
+                            "is missing or not %d bytes\n", opts->rom_dir,
+                    WBEXEC_ROM_SIZE);
+            return -1;
+        }
+        snprintf(exec_path, sizeof(exec_path), "%s/wbexec.bin", opts->rom_dir);
+        if (rom_file_size(opts->rom_dir, "wbgrom.bin") == 2048)
+            snprintf(grom_path, sizeof(grom_path), "%s/wbgrom.bin",
+                     opts->rom_dir);
+        else
+            snprintf(grom_path, sizeof(grom_path), "%s/grom.bin",
+                     opts->rom_dir);
+        if (opts->ecs > 0)
+            fprintf(stderr, "intv_host: warning: ECS forced on with the "
+                            "TutorVision EXEC -- both have ROM at "
+                            "$2000-$2FFF (jzIntv ANDs them; real hardware "
+                            "would contend)\n");
+    } else
+    {
+        snprintf(exec_path, sizeof(exec_path), "%s/exec.bin", opts->rom_dir);
+        snprintf(grom_path, sizeof(grom_path), "%s/grom.bin", opts->rom_dir);
+    }
     f = fopen(exec_path, "rb");
     if (!f)
     {
@@ -409,6 +449,16 @@ int intv_host_start(const intv_host_opts *opts)
     }
 
     if (opts->pal && push_arg("--pal") != 0) { free_argv(); return -1; }
+
+    /* A stock EXEC with the 2K GRAM mod. (TutorVision needs no flag: cfg.c
+     * picks 256 cards itself once it has seen the 16 KB EXEC.) */
+    if (opts->machine == INTV_MACHINE_GRAM256 &&
+        push_arg("--gramsize=2") != 0) { free_argv(); return -1; }
+
+    /* The debugger's address-region names follow the machine: the
+     * TutorVision has the WBEXEC at $2000, RAM to $04FF, GRAM to $3FFF and
+     * no STIC aliases. */
+    intvsym_set_tutorvision(opts->machine == INTV_MACHINE_TUTORVISION);
 
     /* Shrink snd_desktop's producer burst from its 2048-sample default
      * (~43ms at 48kHz) down to 512 (~11ms): intv_audio's ring

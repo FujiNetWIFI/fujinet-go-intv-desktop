@@ -11,6 +11,7 @@
  *   "ecs"            INTVSESSION_HW_* (default AUTO)  -- restart to apply
  *   "ivoice"         INTVSESSION_HW_* (default AUTO)  -- restart to apply
  *   "video_standard" INTVSESSION_VIDEO_* (default NTSC) -- restart to apply
+ *   "machine"        INTVSESSION_MACHINE_* (default INTELLIVISION) -- restart
  *   "keyboard_mode"  0 = hand controllers, 1 = ECS keyboard -- applies live
  *   "enable_gamepad" 0/1 (default 1) -- restart to apply
  *
@@ -92,6 +93,7 @@ static RowBinding *binding_new(PrefsState *state, const char *key, int def,
 
 OPTION_TABLE(intvsession_hw_mode_name, hw_mode)
 OPTION_TABLE(intvsession_video_name, video)
+OPTION_TABLE(intvsession_machine_name, machine)
 
 static void combo_changed(GObject *row, GParamSpec *pspec, gpointer user_data)
 {
@@ -472,6 +474,16 @@ void intv_prefs_show(IntvWindow *parent, intvsession *session)
         machine,
         combo_row(state, "Video Standard", NULL, "video_standard",
                  INTVSESSION_VIDEO_NTSC, video_table(), APPLY_ON_CLOSE));
+    adw_preferences_group_add(
+        machine,
+        combo_row(state, "Console",
+                  intvsession_has_tutorvision_rom(session)
+                      ? "TutorVision: 256 GRAM cards, RAM to $04FF, its own "
+                        "EXEC (wbexec.bin)"
+                      : "TutorVision needs wbexec.bin -- import it on the "
+                        "ROMs page",
+                  "machine", INTVSESSION_MACHINE_INTELLIVISION,
+                  machine_table(), APPLY_ON_CLOSE));
 
     adw_preferences_page_set_title(input, "Input");
     adw_preferences_page_set_name(input, "Input");

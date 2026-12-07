@@ -81,6 +81,8 @@ void intvsession_default_opts(intvsession *s, intvsession_start_opts *opts)
     opts->ivoice = intvsession_get_int(s, "ivoice", INTVSESSION_HW_AUTO);
     opts->video = intvsession_get_int(s, "video_standard",
                                       INTVSESSION_VIDEO_NTSC);
+    opts->machine = intvsession_get_int(s, "machine",
+                                        INTVSESSION_MACHINE_INTELLIVISION);
     opts->external_fujinet = intvsession_get_int(s, "fujinet_external", 0);
     opts->fujinet_addr = intvsession_get_str(s, "fujinet_external_addr", NULL);
     opts->cart_path = intvsession_get_str(s, "cart", NULL);
@@ -221,6 +223,30 @@ const char *intvsession_video_name(int idx)
     return video_names[idx];
 }
 
+/* Indexed by INTVSESSION_MACHINE_*. */
+static const char *const machine_names[] = {
+    "Intellivision", "TutorVision (INTV88)", "Intellivision, 256-card GRAM",
+    NULL
+};
+
+const char *intvsession_machine_name(int idx)
+{
+    if (idx < 0 || (size_t)idx >= sizeof(machine_names) / sizeof(machine_names[0]) - 1)
+        return NULL;
+    return machine_names[idx];
+}
+
+/* INTVSESSION_MACHINE_* -> INTV_MACHINE_* (intv_host.h); anything out of
+ * range (a hand-edited INI) is the stock Intellivision. */
+static int machine_to_intv(int machine)
+{
+    switch (machine) {
+    case INTVSESSION_MACHINE_TUTORVISION: return INTV_MACHINE_TUTORVISION;
+    case INTVSESSION_MACHINE_GRAM256:     return INTV_MACHINE_GRAM256;
+    default:                              return INTV_MACHINE_INTELLIVISION;
+    }
+}
+
 int intvsession_start(intvsession *s, const intvsession_start_opts *opts)
 {
     intvsession_start_opts defaults;
@@ -233,6 +259,15 @@ int intvsession_start(intvsession *s, const intvsession_start_opts *opts)
         session_set_error(s, "%s is missing exec.bin/grom.bin -- import "
                           "system ROMs, or build -DWITH_INTV_ROMS=ON for "
                           "local testing", s->roms_dir);
+        return -1;
+    }
+
+    if (opts->machine == INTVSESSION_MACHINE_TUTORVISION &&
+        !intvsession_has_tutorvision_rom(s)) {
+        session_set_error(s, "TutorVision is selected but %s/wbexec.bin is "
+                          "missing or the wrong size -- import the "
+                          "TutorVision EXEC, or set Machine back to "
+                          "Intellivision in Settings", s->roms_dir);
         return -1;
     }
 
@@ -290,6 +325,7 @@ int intvsession_start(intvsession *s, const intvsession_start_opts *opts)
         .ecs = hw_to_intv(opts->ecs),
         .ivoice = hw_to_intv(opts->ivoice),
         .pal = opts->video == INTVSESSION_VIDEO_PAL,
+        .machine = machine_to_intv(opts->machine),
         .cart_path = opts->cart_path,
     };
     /* Which game, for the keypad overlay card: the cart file, or none

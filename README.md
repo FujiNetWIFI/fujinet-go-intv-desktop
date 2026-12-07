@@ -103,12 +103,13 @@ the rest of its debugger).
 - `frontends/{gnome,kde,macos,windows}/` -- one native UI per platform, each
   wrapping the same `core/` library: fixed 4:3 display, a debugger window
   (BACKTAB/MOB grid/GRAM-GROM sheet/palette), a skinned Controllers window for
-  the hand controllers (Intellivision II handsets) and an ECS Keyboard window, and a Settings dialog for the three machine
+  the hand controllers (Intellivision II handsets) and an ECS Keyboard window, and a Settings dialog for the four machine
   options -- ECS (the Entertainment Computer System: a second controller
   pair, its own keyboard, and extra sound), Intellivoice (speech synthesis),
-  and NTSC/PAL video standard. ECS and Intellivoice are tri-state
+  NTSC/PAL video standard, and Console (Intellivision, or the TutorVision /
+  INTV88 that jzIntv already emulates once given the TutorVision EXEC). ECS and Intellivoice are tri-state
   (Auto/Off/On, matching jzIntv's own cart-metadata-driven default);
-  changing any of the three restarts the emulator to apply. The ECS
+  changing any of the four restarts the emulator to apply. The ECS
   keyboard has its own input-mode toggle (in Settings, or live from a
   frontend's View menu) since the host keyboard can't drive both the ECS
   keyboard and the hand controllers at once. In that mode keys are read by

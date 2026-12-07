@@ -31,6 +31,17 @@ extern "C" {
 #define INTV_HW_OFF  0
 #define INTV_HW_ON   1
 
+/* Which console jzIntv builds. jzIntv 20200712's cfg.c already models the
+ * TutorVision / INTV88 (exec_type 2: STIC1A, 256-card GRAM, System RAM to
+ * $04FF, "WBEXEC ROM" at $2000-$2FFF, no STIC/GRAM aliases) and selects it
+ * from the EXEC image's size -- 16 KB instead of 8 KB -- so TUTORVISION is
+ * just "-e wbexec.bin" (plus "-g wbgrom.bin" when present). GRAM256 is the
+ * stock machine with --gramsize=2. */
+#define INTV_MACHINE_INTELLIVISION 0
+#define INTV_MACHINE_TUTORVISION   1
+#define INTV_MACHINE_GRAM256       2
+#define WBEXEC_ROM_SIZE            16384
+
 typedef struct {
     const char *rom_dir;     /* Directory holding exec.bin/grom.bin --
                               * provisioned from the embedded table first if
@@ -57,6 +68,11 @@ typedef struct {
     int         ivoice;       /* INTV_HW_* -- no ROM needed (the SP0256 mask
                               * ROM is compiled into jzIntv itself). */
     int         pal;          /* 0 = NTSC (default), 1 = PAL (50 Hz). */
+    int         machine;      /* INTV_MACHINE_* (0 = stock Intellivision).
+                               * TUTORVISION requires <rom_dir>/wbexec.bin
+                               * (WBEXEC_ROM_SIZE bytes); <rom_dir>/
+                               * wbgrom.bin is used when present, otherwise
+                               * the stock grom.bin. */
     const char *cart_path;    /* NULL/"" -> boot the embedded FujiNet config
                               * ROM, same as before this field existed
                               * (src/cfg/cfg.c sets fujinet_use_config_rom
@@ -78,6 +94,10 @@ int intv_host_provision_roms(const char *rom_dir);
 /* True iff <rom_dir>/ecs.bin exists and is exactly the 24576-byte size
  * cfg.c's file_read_rom16(f, 12*1024, cfg->ecs_img) expects. */
 int intv_host_has_ecs_rom(const char *rom_dir);
+
+/* True iff <rom_dir>/wbexec.bin exists and is exactly WBEXEC_ROM_SIZE bytes
+ * -- the size cfg.c's EXEC loader takes as "INTV88 / TutorVision". */
+int intv_host_has_tutorvision_rom(const char *rom_dir);
 
 /* Starts jzintv_entry_point() on its own thread, with --fujinet always set
  * (see the file header on why: the FujiNet mailbox is inert, not fatal, with

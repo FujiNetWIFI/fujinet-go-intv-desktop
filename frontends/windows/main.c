@@ -566,6 +566,7 @@ static void check_gamepads(void)
  * canonical reference):
  *   "ecs"/"ivoice"    INTVSESSION_HW_* (default AUTO)     -- restart to apply
  *   "video_standard"  INTVSESSION_VIDEO_* (default NTSC)  -- restart to apply
+ *   "machine"         INTVSESSION_MACHINE_* (default INTELLIVISION) -- restart
  *   "keyboard_mode"   0 = hand controllers, 1 = ECS keyboard -- applies live
  */
 
@@ -706,6 +707,17 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp,
                 if (intvsession_get_int(g_session, "video_standard",
                                         INTVSESSION_VIDEO_NTSC) != sel) {
                     intvsession_set_int(g_session, "video_standard", sel);
+                    g_settings_dirty = 1;
+                }
+            }
+            return 0;
+        case IDC_SET_MACHINE:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                int sel = (int)SendMessageA(GetDlgItem(hwnd, IDC_SET_MACHINE),
+                                            CB_GETCURSEL, 0, 0);
+                if (intvsession_get_int(g_session, "machine",
+                                        INTVSESSION_MACHINE_INTELLIVISION) != sel) {
+                    intvsession_set_int(g_session, "machine", sel);
                     g_settings_dirty = 1;
                 }
             }
@@ -879,7 +891,7 @@ static void show_settings(HINSTANCE inst)
     g_settings_window = CreateWindowA(
         "IntvSettingsWindow", "Settings",
         WS_OVERLAPPEDWINDOW & ~(WS_MAXIMIZEBOX | WS_THICKFRAME),
-        CW_USEDEFAULT, CW_USEDEFAULT, 460, 770, NULL, NULL, inst, NULL);
+        CW_USEDEFAULT, CW_USEDEFAULT, 460, 822, NULL, NULL, inst, NULL);
 
     have_ecs_rom = intvsession_has_ecs_rom(g_session);
     CreateWindowExA(0, "STATIC", "ECS:", WS_CHILD | WS_VISIBLE, 16, y, 120,
@@ -926,7 +938,29 @@ static void show_settings(HINSTANCE inst)
               intvsession_get_int(g_session, "video_standard",
                                   INTVSESSION_VIDEO_NTSC));
     SendMessageA(combo, WM_SETFONT, (WPARAM)font, TRUE);
-    y += 36;
+    y += 32;
+
+    CreateWindowExA(0, "STATIC", "Console:", WS_CHILD | WS_VISIBLE,
+                    16, y, 120, 20, g_settings_window, NULL, inst, NULL);
+    combo = CreateWindowExA(
+        0, "COMBOBOX", "",
+        WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, 140, y - 2,
+        220, 200, g_settings_window, (HMENU)(INT_PTR)IDC_SET_MACHINE, inst,
+        NULL);
+    fill_combo(combo, intvsession_machine_name,
+              intvsession_get_int(g_session, "machine",
+                                  INTVSESSION_MACHINE_INTELLIVISION));
+    SendMessageA(combo, WM_SETFONT, (WPARAM)font, TRUE);
+    y += 28;
+    note = CreateWindowExA(
+        0, "STATIC",
+        intvsession_has_tutorvision_rom(g_session)
+            ? "TutorVision uses wbexec.bin (and wbgrom.bin if present)"
+            : "TutorVision needs wbexec.bin (System ROMs)",
+        WS_CHILD | WS_VISIBLE, 140, y, 300, 18, g_settings_window, NULL, inst,
+        NULL);
+    SendMessageA(note, WM_SETFONT, (WPARAM)font, TRUE);
+    y += 28;
 
     check = CreateWindowExA(
         0, "BUTTON", "ECS Keyboard (types on the ECS instead of the hand controllers)",
@@ -965,7 +999,7 @@ static void show_settings(HINSTANCE inst)
 
     note = CreateWindowExA(
         0, "STATIC",
-        "ECS/Intellivoice/Video Standard/FujiNet apply when this window is "
+        "ECS/Intellivoice/Video Standard/Console/FujiNet apply when this window is "
         "closed (the session restarts). ECS Keyboard applies immediately. "
         "Warning: the FujiNet CONFIG ROM has no ECS keyboard support yet, "
         "so while ECS Keyboard is on its menus can only be driven by a "

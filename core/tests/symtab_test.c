@@ -71,6 +71,25 @@ int main(void)
           strcmp(intvsym_region(0x8000), "STIC alias") == 0);
     check("no region in the gap above STIC alias",
           intvsym_region(0x8001) == NULL);
+    check("stock map has nothing at $0360", intvsym_region(0x0360) == NULL);
+
+    /* ---- the TutorVision / INTV88 region map ---- */
+    intvsym_set_tutorvision(1);
+    check("tutorvision flag", intvsym_tutorvision() == 1);
+    check("TV region RAM $0360", intvsym_region(0x0360) != NULL &&
+          strcmp(intvsym_region(0x0360), "TutorVision RAM") == 0);
+    check("TV region RAM $04FF", intvsym_region(0x04FF) != NULL &&
+          strcmp(intvsym_region(0x04FF), "TutorVision RAM") == 0);
+    check("TV region WBEXEC", intvsym_region(0x2000) != NULL &&
+          strcmp(intvsym_region(0x2000), "WBEXEC ROM") == 0);
+    check("TV region GRAM to $3FFF", intvsym_region(0x3FFF) != NULL &&
+          strcmp(intvsym_region(0x3FFF), "GRAM") == 0);
+    check("TV has no STIC alias at $8000", intvsym_region(0x8000) == NULL);
+    check("TV region EXEC globals unchanged", intvsym_region(0x035F) != NULL &&
+          strcmp(intvsym_region(0x035F), "EXEC globals") == 0);
+    intvsym_set_tutorvision(0);
+    check("stock map restored", intvsym_region(0x8000) != NULL &&
+          strcmp(intvsym_region(0x8000), "STIC alias") == 0);
 
     /* ---- nearest-symbol lookup ---- */
     int delta = -1;

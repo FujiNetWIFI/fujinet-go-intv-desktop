@@ -87,6 +87,9 @@ typedef struct {
                         * what gram_size actually provides; copied rather
                         * than recomputed so this can never drift from
                         * stic_init's own formula. */
+    int stic1a;         /* 1 on the TutorVision/INTV88 STIC1A: in FG/BG
+                        * mode only BACKTAB is held to 64 cards, MOBs
+                        * still see all of GROM/GRAM (stic_do_mob). */
 } intvstic_snapshot;
 
 void intvstic_snapshot_get(intvdebug *d, intvstic_snapshot *out);

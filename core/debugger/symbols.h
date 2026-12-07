@@ -83,6 +83,12 @@ int intvsymtab_lookup_nearest(const intvsymtab *t, uint16_t addr, int window,
  * across the five FujiNet Intellivision ports). */
 const char *intvsym_region(uint16_t addr);
 
+/* Selects the TutorVision / INTV88 region map for intvsym_region ("WBEXEC
+ * ROM" at $2000-$2FFF, "TutorVision RAM" at $0360-$04FF, GRAM to $3FFF, no
+ * STIC aliases). intv_host_start sets it for the machine it builds. */
+void intvsym_set_tutorvision(int on);
+int  intvsym_tutorvision(void);
+
 /* Builds the trailing "   ; COMMENT" annotation for one disassembly line:
  * the line's own address resolved to a label/region, then any operand
  * ($XXXX token in l->text) resolved the same way. Writes "" (dst[0] = 0)

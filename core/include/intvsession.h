@@ -130,8 +130,21 @@ enum {
     INTVSESSION_VIDEO_PAL,
 };
 
+/* Which console to build. jzIntv already emulates the TutorVision / INTV88
+ * (STIC1A, 256-card GRAM, 16-bit RAM to $04FF, the 4K-word WBEXEC at
+ * $2000-$2FFF): it switches by itself when the EXEC image it is given is
+ * 16 KB instead of 8 KB, so TUTORVISION only means "hand it wbexec.bin
+ * (and wbgrom.bin if there is one) instead of exec.bin/grom.bin".
+ * GRAM256 is a stock Intellivision with jzIntv's --gramsize=2 (the "extra
+ * 2K GRAM" mod; no WBEXEC, no extra RAM, ordinary STIC). */
+enum {
+    INTVSESSION_MACHINE_INTELLIVISION = 0,
+    INTVSESSION_MACHINE_TUTORVISION,
+    INTVSESSION_MACHINE_GRAM256,
+};
+
 /* Read by intvsession_start; filled from the settings store (keys "ecs",
- * "ivoice", "video_standard", "fujinet_external", "fujinet_external_addr", "enable_gamepad") by
+ * "ivoice", "video_standard", "machine", "fujinet_external", "fujinet_external_addr", "enable_gamepad") by
  * intvsession_default_opts so every frontend
  * builds the same options the same way -- see that function's own comment
  * for the exact keys and defaults. */
@@ -139,6 +152,9 @@ typedef struct {
     int ecs;    /* INTVSESSION_HW_* */
     int ivoice; /* INTVSESSION_HW_* */
     int video;  /* INTVSESSION_VIDEO_* */
+    int machine; /* INTVSESSION_MACHINE_* (settings key "machine", default
+                  * INTELLIVISION). TUTORVISION needs wbexec.bin in the ROM
+                  * directory -- see intvsession_has_tutorvision_rom. */
     int external_fujinet;  /* 1: don't start the built-in FujiNet; jzIntv
                             * dials the one at fujinet_addr instead */
     const char *fujinet_addr; /* "host:port" or "port" (external only);
@@ -207,6 +223,13 @@ int intvsession_reset_game(intvsession *s);
  * until NULL rather than hardcoding a count. */
 const char *intvsession_hw_mode_name(int idx);   /* "Auto" / "Off" / "On" */
 const char *intvsession_video_name(int idx);     /* "NTSC (60 Hz)" / "PAL (50 Hz)" */
+const char *intvsession_machine_name(int idx);   /* "Intellivision" / "TutorVision (INTV88)" / ... */
+
+/* 1 when the ROM directory holds a 16384-byte wbexec.bin (the TutorVision
+ * EXEC). wbgrom.bin is optional: without it the TutorVision boots with the
+ * stock grom.bin. A Settings dialog should not offer TUTORVISION as
+ * selectable (or should say why it will fail) when this is 0. */
+int intvsession_has_tutorvision_rom(const intvsession *s);
 
 /* 1 when the ROM directory holds a 24576-byte ecs.bin -- a Settings dialog
  * should disable the ECS option (rather than let intvsession_start refuse
@@ -1197,8 +1220,11 @@ int intvsession_rom_item_available(const intvsession *s, int i);
 
 /* Import system ROMs from path: a file, a zip (MAME's intv set works) or a
  * folder (searched to a depth of 8). Each known dump is recognised by size and
- * CRC32, whatever the file is called, and written as exec.bin, grom.bin or
- * ecs.bin in the ROM directory; MAME's three 8K ECS pieces are joined. A
+ * CRC32, whatever the file is called, and written as exec.bin, grom.bin,
+ * ecs.bin, wbexec.bin or wbgrom.bin in the ROM directory; MAME's three 8K ECS
+ * pieces are joined. A TutorVision EXEC is any 16 KB image whose first 8 KB
+ * is a known Intellivision EXEC (the WBEXEC's first 4K words are the stock
+ * EXEC; the second 4K vary between RO9580 revisions). A
  * session that was already running must be stopped and started again for new
  * ROMs to take effect. Writes a one-line result into msg ("Now available:
  * ...", "Imported N file(s); ...", or that nothing was found). Returns 0 if

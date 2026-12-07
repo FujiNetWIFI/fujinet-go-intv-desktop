@@ -69,6 +69,7 @@ void intvstic_snapshot_from_capture(const struct intvvid_capture *cap, intvstic_
     out->mode = cap->mode;
     out->gram_size = cap->gram_size;
     out->gram_mask = cap->gram_mask;
+    out->stic1a = cap->stic1a;
 }
 
 void intvstic_snapshot_get(intvdebug *d, intvstic_snapshot *out)
@@ -86,6 +87,7 @@ void intvstic_snapshot_get(intvdebug *d, intvstic_snapshot *out)
     out->mode = intv.stic.mode;
     out->gram_size = intv.stic.gram_size;
     out->gram_mask = intv.stic.gram_mask;
+    out->stic1a = intv.stic.type == STIC_STIC1A;
 }
 
 int intvstic_describe_mode(const intvstic_snapshot *s, char *out, int max)
@@ -160,21 +162,14 @@ void intvstic_mob_get(const intvstic_snapshot *s, int index,
     out->visible = (x_reg & 0x200) ? 1 : 0;
     out->collision = (uint16_t)s->raw[index + 0x18];
 
-    /* Same mask chain stic_do_mob applies: FG/BG mode's 64-card limit,
-     * GRAM's own size limit, and double-height MOBs' even-card-only rule. */
+    /* Same mask chain stic_do_mob applies: FG/BG mode's 64-card limit
+     * (not on the STIC1A), GRAM's own size limit, and double-height MOBs'
+     * even-card-only rule. All three are masks on the byte offset a_reg &
+     * 0xFF8 (card << 3, bit 11 = GRAM): stic->gram_mask is $09F8/$0BF8/
+     * $0FF8 for 64/128/256 cards, keeping the GRAM bit. */
     {
-        const uint32_t mask_fgbg = s->mode == 1 ? 0x9F8u : ~0U;
-        uint32_t mask_gram = ~0U;
-        if (a_reg & 0x800) {
-            switch (s->gram_size) {
-            case 0: mask_gram = 0x3F; break;
-            case 1: mask_gram = 0x7F; break;
-            default: mask_gram = 0xFF; break;
-            }
-            /* GRAM card indices in gmem[] start after GROM's 256 cards
-             * (2048 bytes in, per stic_init); the mask above is relative
-             * to that region, matching stic->gram_mask's own convention. */
-        }
+        const uint32_t mask_fgbg = s->mode == 1 && !s->stic1a ? 0x9F8u : ~0U;
+        const uint32_t mask_gram = (a_reg & 0x800) ? s->gram_mask : ~0U;
         const uint32_t mask_dhgt = out->y_res == 16 ? 0xFF0u : ~0U;
         out->card = (int)(a_reg & 0xFF8u & mask_fgbg & mask_gram & mask_dhgt);
     }

@@ -51,6 +51,7 @@ typedef struct intvvid_capture {
     int      gram_size;         /* 0 = 64 cards, 1 = 128, 2 = 256 */
     int      pal;               /* 0 NTSC, 1 PAL */
     uint16_t gram_mask;
+    int      stic1a;            /* 1: TutorVision/INTV88 STIC1A (jzIntv STIC_STIC1A) */
     uint64_t cycle;             /* the machine clock at the capture (live: now) */
     uint64_t last_intrq, next_intrq;     /* the frame's INTRQ and the next one */
     int      busrq_count, fifo_wr_ptr;   /* BACKTAB fetch progress (words fetched = fifo_wr_ptr) */

@@ -36,6 +36,7 @@
 #define IDC_SET_GAMEPAD      311
 #define IDC_SET_RESET_CTRL   312
 #define IDC_SET_OPEN_CTRL    313
+#define IDC_SET_MACHINE      314
 
 /* The No-BIOS page's buttons. */
 #define IDC_BIOS_FILES       401

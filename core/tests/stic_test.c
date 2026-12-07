@@ -151,6 +151,37 @@ int main(void)
     check("mob gram", mob.gram == 0);
     check("mob collision bits", mob.collision == 0x0101);
 
+    /* ---- GRAM card numbers on MOBs (a_reg bits 3-10, bit 11 = GRAM),
+     * masked like stic_do_mob: by gram_mask ($09F8 for 64 cards, $0FF8 for
+     * the TutorVision's 256), and in FG/BG mode to 64 cards except on the
+     * STIC1A. Snapshot-only: no machine state is touched. ---- */
+    {
+        intvstic_snapshot g = snap;
+        intvstic_mob m;
+
+        g.raw[5 + 0x08] = 0;                       /* 8-line MOB */
+        g.mode = 0;
+        g.gram_size = 0; g.gram_mask = 0x09F8; g.stic1a = 0;
+        g.raw[5 + 0x10] = 0x0800 | (9 << 3) | 1;   /* GRAM card 9 */
+        intvstic_mob_get(&g, 5, &m);
+        check("mob GRAM card 9 on 64-card GRAM", m.gram == 1 && (m.card >> 3) == 0x100 + 9);
+        g.raw[5 + 0x10] = 0x0800 | (63 << 3) | 1;  /* GRAM card 63 */
+        intvstic_mob_get(&g, 5, &m);
+        check("mob GRAM card 63 on 64-card GRAM", (m.card >> 3) == 0x100 + 63);
+
+        g.gram_size = 2; g.gram_mask = 0x0FF8; g.stic1a = 1;
+        g.raw[5 + 0x10] = 0x0800 | (200 << 3) | 1; /* GRAM card 200 */
+        intvstic_mob_get(&g, 5, &m);
+        check("mob GRAM card 200 on TutorVision", (m.card >> 3) == 0x100 + 200);
+
+        g.mode = 1;                                /* FG/BG */
+        intvstic_mob_get(&g, 5, &m);
+        check("STIC1A FG/BG mob keeps GRAM card 200", (m.card >> 3) == 0x100 + 200);
+        g.stic1a = 0;
+        intvstic_mob_get(&g, 5, &m);
+        check("AY-3-8900 FG/BG mob limited to 64 cards", (m.card >> 3) == 0x100 + (200 & 63));
+    }
+
     /* A MOB not touched should decode to all-zero/invisible. */
     intvstic_mob mob0;
     intvstic_mob_get(&snap, 0, &mob0);

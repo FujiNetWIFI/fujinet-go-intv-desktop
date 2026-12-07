@@ -81,6 +81,7 @@
  * for the canonical key/default list):
  *   "ecs"/"ivoice"    INTVSESSION_HW_* (default AUTO)     -- restart to apply
  *   "video_standard"  INTVSESSION_VIDEO_* (default NTSC)  -- restart to apply
+ *   "machine"         INTVSESSION_MACHINE_* (default INTELLIVISION) -- restart
  *   "keyboard_mode"   0 = hand controllers, 1 = ECS keyboard -- applies live
  *   "enable_gamepad"  1 = run the SDL gamepad thread (default) -- restart
  *   "fujinet_external"/"fujinet_external_addr"  dial another FujiNet -- restart
@@ -91,8 +92,9 @@ static NSArray<NSString *> *restartSettingKeys(void)
     static NSArray<NSString *> *keys;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-      keys = @[ @"ecs", @"ivoice", @"video_standard", @"enable_gamepad",
-                @"fujinet_external", @"fujinet_external_addr" ];
+      keys = @[ @"ecs", @"ivoice", @"video_standard", @"machine",
+                @"enable_gamepad", @"fujinet_external",
+                @"fujinet_external_addr" ];
     });
     return keys;
 }
@@ -679,6 +681,24 @@ static NSArray<NSString *> *restartSettingKeys(void)
     [videoPop selectItemAtIndex:intvsession_get_int(_session, "video_standard",
                                                      INTVSESSION_VIDEO_NTSC)];
 
+    NSPopUpButton *machinePop =
+        [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    machinePop.target = self;
+    machinePop.action = @selector(settingChanged:);
+    machinePop.identifier = @"machine";
+    for (int i = 0; intvsession_machine_name(i); i++)
+        [machinePop
+            addItemWithTitle:[NSString
+                                 stringWithUTF8String:intvsession_machine_name(i)]];
+    [machinePop selectItemAtIndex:intvsession_get_int(
+                                      _session, "machine",
+                                      INTVSESSION_MACHINE_INTELLIVISION)];
+    machinePop.toolTip =
+        intvsession_has_tutorvision_rom(_session)
+            ? @"TutorVision: 256 GRAM cards, RAM to $04FF, its own EXEC "
+              @"(wbexec.bin)"
+            : @"TutorVision needs wbexec.bin -- import it under System ROMs";
+
     NSButton *ecsKeyboard =
         [NSButton checkboxWithTitle:@"The keyboard types on the ECS keyboard"
                              target:self
@@ -720,6 +740,7 @@ static NSArray<NSString *> *restartSettingKeys(void)
         @[ [NSTextField labelWithString:@"Intellivoice"],
            [self hwModePopUpForKey:"ivoice"] ],
         @[ [NSTextField labelWithString:@"Video Standard"], videoPop ],
+        @[ [NSTextField labelWithString:@"Console"], machinePop ],
         @[ [NSTextField labelWithString:@"Use external FujiNet"], externalBox ],
         @[ [NSTextField labelWithString:@"Address:port"], _externalField ],
     ]];

@@ -431,7 +431,7 @@ target_include_directories(ecs_scan_test PRIVATE src)
 
 add_executable(hwopts_test tests/hwopts_test.c)
 target_link_libraries(hwopts_test jzintv_core)
-target_include_directories(hwopts_test PRIVATE src)
+target_include_directories(hwopts_test PRIVATE src debugger)
 
 # The keypad overlay cards: bundle decode, recognition, the pick. No ROMs.
 add_executable(overlay_test tests/overlay_test.c)

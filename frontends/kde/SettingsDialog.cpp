@@ -7,6 +7,7 @@
  *   "ecs"            INTVSESSION_HW_* (default AUTO)  -- restart to apply
  *   "ivoice"         INTVSESSION_HW_* (default AUTO)  -- restart to apply
  *   "video_standard" INTVSESSION_VIDEO_* (default NTSC) -- restart to apply
+ *   "machine"        INTVSESSION_MACHINE_* (default INTELLIVISION) -- restart
  *   "keyboard_mode"  0 = hand controllers, 1 = ECS keyboard -- applies live
  *
  * Copyright (C) 2026 Thomas Cherryhomes
@@ -82,6 +83,26 @@ SettingsDialog::SettingsDialog(intvsession *session, QWidget *parent)
         m_sessionDirty = true;
     });
     machineForm->addRow(QStringLiteral("Video Standard"), video);
+
+    auto *console = new QComboBox(machineBox);
+    fillNames(console, intvsession_machine_name);
+    console->setCurrentIndex(
+        intvsession_get_int(m_session, "machine",
+                            INTVSESSION_MACHINE_INTELLIVISION));
+    console->setToolTip(
+        intvsession_has_tutorvision_rom(m_session)
+            ? QStringLiteral("TutorVision: 256 GRAM cards, RAM to $04FF, its "
+                             "own EXEC (wbexec.bin)")
+            : QStringLiteral("TutorVision needs wbexec.bin -- import it on "
+                             "the ROMs page"));
+    connect(console, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (intvsession_get_int(m_session, "machine",
+                                INTVSESSION_MACHINE_INTELLIVISION) == idx)
+            return;
+        intvsession_set_int(m_session, "machine", idx);
+        m_sessionDirty = true;
+    });
+    machineForm->addRow(QStringLiteral("Console"), console);
 
     auto *note = new QLabel(
         QStringLiteral("Applied by restarting the session when this dialog "

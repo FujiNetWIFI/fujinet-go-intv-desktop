@@ -24,7 +24,7 @@ static int failures;
 #define CHECK(cond, msg) do { if (!(cond)) { \
     fprintf(stderr, "FAIL: %s\n", msg); failures++; } } while (0)
 
-enum { EXEC, GROM, ECS, SLICE0, SLICE1, SLICE2, N_ROM };
+enum { EXEC, GROM, ECS, SLICE0, SLICE1, SLICE2, WBGROM, N_ROM };
 static const struct { const char *name; uint32_t size, crc; } k_rom[N_ROM] = {
     { "exec.bin", 0x2000, 0xcbce86f7u },
     { "grom.bin", 0x0800, 0x683a4158u },
@@ -32,6 +32,7 @@ static const struct { const char *name; uint32_t size, crc; } k_rom[N_ROM] = {
     { "ecs_rom.20", 0x2000, 0x5f9d05e5u },
     { "ecs_rom.70", 0x2000, 0x46bb1f48u },
     { "ecs_rom.e0", 0x2000, 0xc2ebcd90u },
+    { "wbgrom.bin", 0x0800, 0x82736456u },
 };
 #define MAX_SIZE 0x6000
 
@@ -132,6 +133,13 @@ static intvsession *open_session(const char *dir, const char *name)
     for (i = 0; i < 3; i++) {
         char p[700];
         snprintf(p, sizeof p, "%s/%s", roms, k_rom[i].name);
+        remove(p);
+    }
+    {
+        char p[700];
+        snprintf(p, sizeof p, "%s/wbexec.bin", roms);
+        remove(p);
+        snprintf(p, sizeof p, "%s/wbgrom.bin", roms);
         remove(p);
     }
     return s;
@@ -243,8 +251,44 @@ int main(void)
     write_file(p, g_img[ECS], k_rom[ECS].size);
     CHECK(intvsession_rom_import(s, p, msg, sizeof msg) == 0, "import ecs.bin");
     CHECK(roms_have(s, 2), "ecs.bin available");
-    CHECK(intvsession_rom_item_count() == 3 && intvsession_rom_item(0) &&
-          intvsession_rom_item(3) == NULL, "item list");
+    CHECK(intvsession_rom_item_count() == 5 && intvsession_rom_item(0) &&
+          intvsession_rom_item(5) == NULL, "item list");
+    CHECK(intvsession_rom_item(3) && strcmp(intvsession_rom_item(3)->group, "TutorVision") == 0,
+          "TutorVision group");
+    intvsession_free(s);
+
+    /* ---- the TutorVision: WBEXEC by its first 8 KB, WBGROM by CRC ---- */
+    s = open_session(dir, "tv");
+    {
+        static uint8_t wb[0x4000];
+        CHECK(!intvsession_has_tutorvision_rom(s), "no TutorVision EXEC at first");
+        /* first half: a (forged) stock EXEC; second half: any 10-bit words */
+        memcpy(wb, g_img[EXEC], 0x2000);
+        for (i = 0; i < 0x1000; i++) {
+            wb[0x2000 + 2 * i] = (uint8_t)((i * 7) >> 8 & 3);
+            wb[0x2000 + 2 * i + 1] = (uint8_t)(i * 13);
+        }
+        snprintf(p, sizeof p, "%s/RO9580.U2", dir);
+        write_file(p, wb, sizeof wb);
+        CHECK(intvsession_rom_import(s, p, msg, sizeof msg) == 0, "import wbexec");
+        CHECK(strstr(msg, "wbexec.bin") != NULL, "wbexec message");
+        CHECK(intvsession_has_tutorvision_rom(s), "TutorVision EXEC available");
+        CHECK(roms_have(s, 3) && !roms_have(s, 0), "wbexec is not exec.bin");
+        snprintf(q, sizeof q, "%s/tv-roms/wbexec.bin", dir);
+        CHECK(file_size(q) == 0x4000, "wbexec.bin is 16K");
+
+        /* a 16 KB image whose first half is not a known EXEC */
+        wb[100] ^= 0x55;
+        snprintf(p, sizeof p, "%s/notwb.bin", dir);
+        write_file(p, wb, sizeof wb);
+        CHECK(intvsession_rom_import(s, p, msg, sizeof msg) == -1, "unknown 16K rejected");
+
+        /* the TutorVision GROM goes to wbgrom.bin, never grom.bin */
+        snprintf(p, sizeof p, "%s/wbgrom-dump.bin", dir);
+        write_file(p, g_img[WBGROM], k_rom[WBGROM].size);
+        CHECK(intvsession_rom_import(s, p, msg, sizeof msg) == 0, "import wbgrom");
+        CHECK(roms_have(s, 4) && !roms_have(s, 1), "wbgrom is not grom.bin");
+    }
     intvsession_free(s);
 
     /* ---- Import Cartridge to SD ---- */

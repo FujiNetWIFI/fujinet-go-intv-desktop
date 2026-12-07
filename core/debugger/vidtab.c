@@ -862,7 +862,7 @@ static void locate(intvvid_tab *tab, int posx, int posy, intvvid_pixel *outp)
             outp->mob_mask |= 1 << mob;
             if (outp->mob < 0) outp->mob = mob;
             num += snprintf(outp->text + num, sizeof outp->text - (size_t)num,
-                            "MOB %d box: card %d (%s), colour %s, %s, X $%04X Y $%04X A $%04X\n", mob, geom.mob.card >> 3,
+                            "MOB %d box: card %d (%s), colour %s, %s, X $%04X Y $%04X A $%04X\n", mob, (geom.mob.card >> 3) & 0xFF,
                             geom.mob.gram ? "GRAM" : "GROM", k_colour_names[geom.mob.color & 15],
                             geom.mob.visible ? "visible" : "hidden", cap->raw[mob], cap->raw[mob + 8], cap->raw[mob + 16]);
         }
@@ -911,7 +911,7 @@ static void locate(intvvid_tab *tab, int posx, int posy, intvvid_pixel *outp)
                             "MOB %d: x %d y %d, %dx%d lines%s, card %d (%s), colour %s (%d), %s%s%s\n"
                             "X $%04X  Y $%04X  A $%04X  collisions $%04X",
                             mob, geom.mob.x, geom.mob.y, geom.box_w, geom.box_h, geom.mob.x_size == 2 ? " (double wide)" : "",
-                            geom.mob.card >> 3, geom.mob.gram ? "GRAM" : "GROM", k_colour_names[geom.mob.color & 15], geom.mob.color,
+                            (geom.mob.card >> 3) & 0xFF, geom.mob.gram ? "GRAM" : "GROM", k_colour_names[geom.mob.color & 15], geom.mob.color,
                             geom.mob.visible ? "visible" : "hidden", geom.interact ? ", interacting" : "",
                             geom.mob.priority ? ", priority bit set" : "",
                             cap->raw[mob], cap->raw[mob + 8], cap->raw[mob + 16], cap->raw[mob + 24]);
@@ -1092,7 +1092,7 @@ static void build_tables(intvvid_tab *tab)
                  cap->raw[mob + 16] & 0xFFFF, cap->raw[mob + 24] & 0xFFFF);
         reg_set(tab, &num, k_mob_names[mob], val,
                 "x %d y %d, %dx%d lines, card %d %s, fg %d%s%s%s%s%s  (X Y A, collisions)",
-                geom.mob.x, geom.mob.y, geom.box_w, geom.box_h, geom.mob.card >> 3, geom.mob.gram ? "GRAM" : "GROM",
+                geom.mob.x, geom.mob.y, geom.box_w, geom.box_h, (geom.mob.card >> 3) & 0xFF, geom.mob.gram ? "GRAM" : "GROM",
                 geom.mob.color, geom.mob.visible ? "" : ", hidden", geom.interact ? ", interacting" : "",
                 geom.mob.flip_x ? ", flip X" : "", geom.mob.flip_y ? ", flip Y" : "", geom.mob.priority ? ", priority" : "");
     }

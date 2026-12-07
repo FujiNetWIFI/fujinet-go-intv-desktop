@@ -7,6 +7,9 @@
  * and writes it under the name jzIntv looks for. The input can be a file, a
  * zip (MAME's intv set works) or a folder, as in fujinet-go-coco-desktop.
  * ecs.bin may also arrive as MAME's three 8K slices, which are joined.
+ * The TutorVision's wbexec.bin is recognised by its first 8 KB (the stock
+ * EXEC) rather than a whole-file CRC: the RO9580 exists in more than one
+ * revision, and only its second 4K words differ.
  * See COMPLIANCE.md.
  *
  * Copyright (C) 2026 Thomas Cherryhomes
@@ -25,16 +28,25 @@
 
 #define MAX_ROM_SIZE 0x6000u
 #define ECS_SLICE    0x2000u
+#define WBEXEC_SIZE  0x4000u
+
+enum { ITEM_EXEC, ITEM_GROM, ITEM_ECS, ITEM_WBEXEC, ITEM_WBGROM };
 
 static const intv_rom_item k_items[] = {
     { "Executive ROM (exec.bin)", "System ROMs" },
     { "Graphics ROM (grom.bin)",  "System ROMs" },
     { "ECS ROM (ecs.bin)",        "Entertainment Computer System" },
+    { "TutorVision EXEC (wbexec.bin)", "TutorVision" },
+    { "TutorVision GROM (wbgrom.bin)", "TutorVision" },
 };
 #define N_ITEMS ((int)(sizeof k_items / sizeof k_items[0]))
 
-static const char *const k_item_file[N_ITEMS] = { "exec.bin", "grom.bin", "ecs.bin" };
-static const uint32_t k_item_size[N_ITEMS] = { 0x2000, 0x800, 0x6000 };
+static const char *const k_item_file[N_ITEMS] = {
+    "exec.bin", "grom.bin", "ecs.bin", "wbexec.bin", "wbgrom.bin"
+};
+static const uint32_t k_item_size[N_ITEMS] = {
+    0x2000, 0x800, 0x6000, WBEXEC_SIZE, 0x800
+};
 
 static const struct {
     uint32_t size;
@@ -45,6 +57,7 @@ static const struct {
     { 0x2000, 0xea552a22u, 0 },   /* Sears Super Video Arcade EXEC */
     { 0x0800, 0x683a4158u, 1 },   /* GROM */
     { 0x6000, 0xea790a06u, 2 },   /* ECS, the three slices in one */
+    { 0x0800, 0x82736456u, 4 },   /* TutorVision GROM (AMI 0098-0210) */
 };
 #define N_DUMPS ((int)(sizeof k_dumps / sizeof k_dumps[0]))
 
@@ -70,7 +83,22 @@ static int size_wanted(uint32_t size)
     int i;
     for (i = 0; i < N_DUMPS; i++)
         if (k_dumps[i].size == size) return 1;
-    return size == ECS_SLICE;
+    return size == ECS_SLICE || size == WBEXEC_SIZE;
+}
+
+/* A TutorVision EXEC: 8K words whose first 4K are a known EXEC dump (Zbiciak's
+ * INTV88 notes: "the first 4K matches the original 2609 EXEC"). jzIntv keys
+ * TutorVision mode off the file size alone, so this is the whole contract. */
+static int is_wbexec(const uint8_t *data, uint32_t size)
+{
+    uint32_t crc;
+    int i;
+    if (size != WBEXEC_SIZE) return 0;
+    crc = crc32_of(data, 0x2000);
+    for (i = 0; i < N_DUMPS; i++)
+        if (k_dumps[i].item == ITEM_EXEC && k_dumps[i].crc32 == crc)
+            return 1;
+    return 0;
 }
 
 static int item_present(const char *dir, int item)
@@ -89,7 +117,12 @@ int intvsession_has_system_roms(const intvsession *s)
 
 int intvsession_has_ecs_rom(const intvsession *s)
 {
-    return item_present(s->roms_dir, 2);
+    return item_present(s->roms_dir, ITEM_ECS);
+}
+
+int intvsession_has_tutorvision_rom(const intvsession *s)
+{
+    return s && item_present(s->roms_dir, ITEM_WBEXEC);
 }
 
 int intvsession_rom_item_count(void)
@@ -167,6 +200,10 @@ static void take(import_ctx *ctx, const uint8_t *data, uint32_t size)
     int i, k;
 
     if (!size_wanted(size)) return;
+    if (is_wbexec(data, size)) {
+        write_rom(ctx, ITEM_WBEXEC, data, size);
+        return;
+    }
     crc = crc32_of(data, size);
     for (i = 0; i < N_DUMPS; i++)
         if (k_dumps[i].size == size && k_dumps[i].crc32 == crc) {

@@ -262,8 +262,9 @@ the keyboard light their keys too. It needs the ECS fitted.
 
 # Machines
 
-There is one console, the Mattel Intellivision, with a CP1610 processor, and
-Preferences ▸ Machine fits what goes with it:
+The console is the Mattel Intellivision, with a CP1610 processor, or INTV's
+TutorVision (see [The TutorVision](#the-tutorvision)), and Preferences ▸ Machine
+fits what goes with it:
 
 - **ECS**: the Entertainment Computer System, a second controller pair, a
   keyboard and extra sound. *Auto* lets jzIntv decide from the cartridge, *Off*
@@ -271,6 +272,21 @@ Preferences ▸ Machine fits what goes with it:
   [BIOS and ROMs](#bios-and-roms)); without it the choice is greyed out.
 - **Intellivoice**: the speech synthesis peripheral, *Auto*, *Off* or *On*.
 - **Video Standard**: *NTSC* (the default) or *PAL*.
+- **Console**: *Intellivision* (the default), *TutorVision (INTV88)*, or
+  *Intellivision, 256-card GRAM* (a stock console with the extra 2 KB GRAM).
+
+## The TutorVision
+
+The TutorVision is INTV Corp.'s unreleased 1989 Intellivision, built on the
+INTV88 board. Against a stock Intellivision it has 256 GRAM cards instead of 64
+(GRAM runs to $3FFF), 16-bit RAM up to $04FF, an EXEC twice the size whose second
+half sits at $2000-$2FFF, and the STIC1A, which shows column 160 and lets MOBs
+reach every card in Foreground/Background mode. jzIntv emulates all of it and
+switches by itself when it is given the TutorVision EXEC, so the *TutorVision*
+console only needs `wbexec.bin` imported (and `wbgrom.bin`, its GROM, if you
+have it; without it the stock `grom.bin` is used). Ordinary cartridges still
+run. Cartridges or the ECS that put ROM at $2000-$2FFF clash with the TutorVision
+EXEC, so leave ECS off for TutorVision games.
 
 # BIOS and ROMs
 
@@ -280,7 +296,7 @@ and the console will not start without them.
 ## Importing them
 
 **Import BIOS…** takes your own copies: `exec.bin` and `grom.bin` (and `ecs.bin`
-for the ECS), a zip such as MAME's `intv` set, or a folder that holds them
+for the ECS, `wbexec.bin` and `wbgrom.bin` for the TutorVision), a zip such as MAME's `intv` set, or a folder that holds them
 (**Import BIOS from a Folder…**). It is in the Machine menu, on the No
 Intellivision BIOS page and on the ROMs page of Preferences. They are copied
 into the app's `roms` folder (see [Files and folders](#files-and-folders)).
@@ -370,6 +386,9 @@ halves of this window.
 - **ECS**: *Auto*, *Off* or *On* (setting `ecs`).
 - **Intellivoice**: *Auto*, *Off* or *On* (setting `ivoice`).
 - **Video Standard**: *NTSC* or *PAL* (setting `video_standard`).
+- **Console**: *Intellivision*, *TutorVision (INTV88)* or *Intellivision,
+  256-card GRAM* (setting `machine`, 0-2). The TutorVision needs `wbexec.bin`
+  (see [The TutorVision](#the-tutorvision)).
 
 ## FujiNet settings
 
@@ -386,6 +405,9 @@ The ROMs page lists the ROMs the console needs and whether each is imported:
 
 - **Executive ROM (exec.bin)** and **Graphics ROM (grom.bin)**: the System ROMs.
 - **ECS ROM (ecs.bin)**: the Entertainment Computer System.
+- **TutorVision EXEC (wbexec.bin)** and **TutorVision GROM (wbgrom.bin)**: the
+  TutorVision's own ROMs. The EXEC is recognised by its first half, which is
+  the stock EXEC.
 - Each shows *Imported* or *Not imported*; **Import…** and **Import a Folder…**
   add your own copies (see [Importing them](#importing-them)).
 

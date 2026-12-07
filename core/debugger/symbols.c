@@ -176,6 +176,46 @@ static const struct { uint16_t lo, hi; const char *name; } k_regions[] = {
 };
 #define K_REGION_COUNT (int)(sizeof(k_regions) / sizeof(k_regions[0]))
 
+/* The TutorVision / INTV88, as jzIntv's cfg.c builds it for a 16 KB EXEC
+ * (exec_type 2): 16-bit System RAM runs on to $04FF, the WBEXEC's second
+ * 4K words sit at $2000-$2FFF, GRAM is 2 KB ($3800-$3FFF), and the STIC1A
+ * answers neither the $4000/$8000/$C000 register aliases nor the GRAM
+ * write aliases. Same sort order as k_regions. */
+static const struct { uint16_t lo, hi; const char *name; } k_regions_tv[] = {
+    { 0x0000, 0x003F, "STIC" },
+    { 0x0100, 0x015C, "EXEC scratch" },
+    { 0x015D, 0x01EF, "cart scratch" },
+    { 0x01F0, 0x01FF, "PSG" },
+    { 0x0200, 0x02EF, "BACKTAB" },
+    { 0x02F0, 0x031C, "CPU stack" },
+    { 0x031D, 0x035C, "EXEC object table" },
+    { 0x035D, 0x035F, "EXEC globals" },
+    { 0x0360, 0x04FF, "TutorVision RAM" },
+    { 0x1000, 0x1FFF, "EXEC ROM" },
+    { 0x2000, 0x2FFF, "WBEXEC ROM" },
+    { 0x3000, 0x37FF, "GROM" },
+    { 0x3800, 0x3FFF, "GRAM" },
+    { 0x5000, 0x6FFF, "cart" },
+    { 0x9C00, 0x9F3F, "FujiNet mailbox" },
+    { 0x9F80, 0x9FFF, "JLP accelerators" },
+};
+#define K_REGION_TV_COUNT (int)(sizeof(k_regions_tv) / sizeof(k_regions_tv[0]))
+
+/* Set by intv_host_start for the machine it is about to build; read from
+ * the UI thread. An int store/load, like the other cross-thread flags in
+ * the core. */
+static volatile int s_tutorvision = 0;
+
+void intvsym_set_tutorvision(int on)
+{
+    s_tutorvision = on ? 1 : 0;
+}
+
+int intvsym_tutorvision(void)
+{
+    return s_tutorvision;
+}
+
 static int ensure_cap(intvsymtab *t, int need)
 {
     if (need <= t->cap)
@@ -489,6 +529,13 @@ int intvsymtab_lookup_nearest(const intvsymtab *t, uint16_t addr, int window,
 const char *intvsym_region(uint16_t addr)
 {
     int i;
+    if (s_tutorvision) {
+        for (i = 0; i < K_REGION_TV_COUNT; i++) {
+            if (addr >= k_regions_tv[i].lo && addr <= k_regions_tv[i].hi)
+                return k_regions_tv[i].name;
+        }
+        return NULL;
+    }
     for (i = 0; i < K_REGION_COUNT; i++) {
         if (addr >= k_regions[i].lo && addr <= k_regions[i].hi)
             return k_regions[i].name;

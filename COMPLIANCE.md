@@ -42,6 +42,16 @@ not have redistribution rights to them.
   shipped binary -- see that script's own header for how the check works and
   why it scans the whole file rather than a fixed offset.
 
+## TutorVision EXEC and GROM
+
+`wbexec.bin` (the TutorVision's RO9580 "WBEXEC", 8K words) and `wbgrom.bin`
+(its GROM) are INTV Corp. firmware and are never embedded or shipped, whatever
+`WITH_INTV_ROMS` says. The user imports them with Machine > Import BIOS...:
+`wbexec.bin` is recognised as any 16 KB image whose first 8 KB is a known
+EXEC (that half *is* the Mattel EXEC), `wbgrom.bin` by its CRC32. The
+repository holds only that CRC32; the TutorVision test in `hwopts_test`
+stands in for the WBEXEC with the embedded EXEC padded with 8 KB of $FF.
+
 If you build with `WITH_INTV_ROMS=ON` for your own local testing, do not
 distribute the resulting binary, package, `.deb`/`.rpm`, flatpak, `.app`
 bundle, or installer to anyone else.

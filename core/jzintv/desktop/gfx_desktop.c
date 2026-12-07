@@ -253,6 +253,7 @@ static void vidcap_take(intvvid_capture *dst, const gfx_t *gfx)
     dst->p_mode = stic->p_mode;
     dst->gram_size = stic->gram_size;
     dst->gram_mask = stic->gram_mask;
+    dst->stic1a = stic->type == STIC_STIC1A;
     dst->pal = stic->pal;
     dst->cycle = stic->eff_cycle;
     dst->last_intrq = stic->last_frame_intrq;

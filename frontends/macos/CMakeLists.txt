@@ -20,6 +20,10 @@ add_executable(fujinet-go-intv-macos MACOSX_BUNDLE
   AppDelegate.m
   DisplayView.m
   IntvKeyForward.m
+  SettingsWindow.m
+  settings/SettingsForm.m
+  settings/SettingsPanes.m
+  settings/SettingsShell.m
   help/HelpWindow.m
   debugger/DebuggerWindow.m
   debugger/VideoTab.m
@@ -92,3 +96,20 @@ else()
 endif()
 
 install(TARGETS fujinet-go-intv-macos BUNDLE DESTINATION .)
+
+# The Settings window's panes: nothing cut off or overlapping. It leaves a
+# picture of each in settings-pictures, which CI uploads.
+add_executable(settings_test
+  settings_test.m
+  SettingsWindow.m
+  settings/SettingsChecks.m
+  settings/SettingsForm.m
+  settings/SettingsPanes.m
+  settings/SettingsShell.m
+  help/HelpWindow.m
+)
+target_link_libraries(settings_test PRIVATE intv_session jzintv_core c++ z "-framework Cocoa")
+target_include_directories(settings_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(settings_test PRIVATE -Wall -Wextra -fobjc-arc)
+add_test(NAME settings COMMAND settings_test "${CMAKE_BINARY_DIR}/settings-pictures")
+set_tests_properties(settings PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)

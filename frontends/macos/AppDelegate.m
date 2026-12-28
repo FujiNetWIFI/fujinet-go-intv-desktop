@@ -27,6 +27,7 @@
 #import "help/HelpWindow.h"
 #import "debugger/DebuggerWindow.h"
 #import "controllers/ControllersWindow.h"
+#import "SettingsWindow.h"
 #import "ecskbd/EcsKeyboardWindow.h"
 
 #include <stdlib.h>
@@ -35,17 +36,8 @@
 /* How long a message (a gamepad coming or going) stays over the picture. */
 #define INTV_TOAST_SECONDS 3.0
 
-/* Gamepad rows in Settings' Input group (the Controllers panel has the same). */
-#define INTV_SETTINGS_PADS 4
-
 @interface AppDelegate () <NSWindowDelegate, WKUIDelegate>
 - (void)showToast:(NSString *)text;
-- (void)refreshPadList;
-- (void)fitSettings;
-- (void)startSettingsTimer;
-- (void)resetControls:(id)sender;
-- (void)openControllers:(id)sender;
-- (void)padAssignChanged:(NSPopUpButton *)sender;
 @end
 
 @implementation AppDelegate {
@@ -57,44 +49,13 @@
     NSWindow *_logWindow;
     NSTextView *_logView;
     NSTimer *_logTimer;
-    NSWindow *_settingsWindow;
-    NSTextField *_externalField;
-    BOOL _sessionDirty;
+    IntvSettingsWindow *_settings;
+    BOOL _terminating;
     NSTimer *_sysactTimer;
     NSView *_noRoms;
-    NSMutableArray<NSTextField *> *_romStatus;
-    NSPopUpButton *_ecsPop;
     NSTextField *_toast;             /* the hot-plug message over the picture */
     unsigned _toastGeneration;       /* the pads' generation the toast has seen */
     NSUInteger _toastSerial;
-    NSGridView *_settingsGrid;
-    NSInteger _padRowBase;           /* the grid row of the first gamepad row */
-    NSTextField *_padName[INTV_SETTINGS_PADS];
-    NSPopUpButton *_padAssign[INTV_SETTINGS_PADS];
-    unsigned _padGeneration;         /* the pads' generation the Input rows show */
-    int _padAssignEcs;               /* the assign popups were filled for this ecs_on */
-    NSTimer *_settingsTimer;
-}
-
-/* Settings keys shared with the GNOME/KDE/Windows frontends (all four read/
- * write the same settings.ini -- see frontends/gnome/prefs.c's own header
- * for the canonical key/default list):
- *   "ecs"/"ivoice"    INTVSESSION_HW_* (default AUTO)     -- restart to apply
- *   "video_standard"  INTVSESSION_VIDEO_* (default NTSC)  -- restart to apply
- *   "keyboard_mode"   0 = hand controllers, 1 = ECS keyboard -- applies live
- *   "enable_gamepad"  1 = run the SDL gamepad thread (default) -- restart
- *   "fujinet_external"/"fujinet_external_addr"  dial another FujiNet -- restart
- * The restart-class key set, mirroring the CoCo/ADAM macOS ports' own
- * sessionSettingKeys()/machineSettingKeys() helpers. */
-static NSArray<NSString *> *restartSettingKeys(void)
-{
-    static NSArray<NSString *> *keys;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      keys = @[ @"ecs", @"ivoice", @"video_standard", @"enable_gamepad",
-                @"fujinet_external", @"fujinet_external_addr" ];
-    });
-    return keys;
 }
 
 - (instancetype)initWithSession:(intvsession *)session
@@ -111,6 +72,7 @@ static NSArray<NSString *> *restartSettingKeys(void)
  * frontends' own restart helpers. */
 - (void)restartSession
 {
+    if (_terminating) return;
     intvsession_start_opts opts;
     intvsession_stop(_session);
     if (!intvsession_has_system_roms(_session))
@@ -188,21 +150,6 @@ static NSArray<NSString *> *restartSettingKeys(void)
         [_window makeFirstResponder:_display];
 }
 
-- (void)refreshRomRows
-{
-    for (NSUInteger i = 0; i < _romStatus.count; i++)
-        _romStatus[i].stringValue =
-            intvsession_rom_item_available(_session, (int)i) ? @"Imported"
-                                                             : @"Not imported";
-    if (_ecsPop) {
-        BOOL have = intvsession_has_ecs_rom(_session) != 0;
-        _ecsPop.enabled = have;
-        _ecsPop.toolTip =
-            have ? @"Entertainment Computer System \u2014 second controller "
-                   @"pair, ECS keyboard, extra sound"
-                 : @"Unavailable: ecs.bin not found in the ROM directory";
-    }
-}
 
 /* (Re)starts the machine once its ROMs are there. A running session has to be
  * stopped and started again for new ROMs to take effect. */
@@ -230,7 +177,7 @@ static NSArray<NSString *> *restartSettingKeys(void)
     }
     if (imported)
         [self startMachine];
-    [self refreshRomRows];
+    [_settings refreshRoms];
     if (log.count) {
         NSAlert *a = [[NSAlert alloc] init];
         a.messageText = imported ? @"BIOS Imported" : @"Nothing Imported";
@@ -583,405 +530,29 @@ static NSArray<NSString *> *restartSettingKeys(void)
     [DebuggerWindow showForSession:_session];
 }
 
-/* ---- settings -------------------------------------------------------- */
-
-- (NSPopUpButton *)hwModePopUpForKey:(const char *)key
-{
-    NSPopUpButton *pop = [[NSPopUpButton alloc] initWithFrame:NSZeroRect
-                                                     pullsDown:NO];
-    pop.target = self;
-    pop.action = @selector(settingChanged:);
-    pop.identifier = [NSString stringWithUTF8String:key];
-    for (int i = 0; intvsession_hw_mode_name(i); i++)
-        [pop addItemWithTitle:[NSString
-                                  stringWithUTF8String:intvsession_hw_mode_name(i)]];
-    [pop selectItemAtIndex:intvsession_get_int(_session, key,
-                                               INTVSESSION_HW_AUTO)];
-    return pop;
-}
-
-- (void)settingChanged:(id)sender
-{
-    NSControl *control = sender;
-    NSString *key = control.identifier;
-    int value;
-
-    if ([control isKindOfClass:[NSPopUpButton class]])
-        value = (int)((NSPopUpButton *)control).indexOfSelectedItem;
-    else
-        value = ((NSButton *)control).state == NSControlStateValueOn ? 1 : 0;
-
-    intvsession_set_int(_session, key.UTF8String, value);
-
-    if ([key isEqualToString:@"fujinet_external"])
-        _externalField.enabled = value != 0;
-    if ([restartSettingKeys() containsObject:key]) {
-        _sessionDirty = YES;
-    } else if ([key isEqualToString:@"keyboard_mode"]) {
-        if (value == 0) {
-            /* Leaving ECS keyboard mode -- release anything still held; see
-             * intvsession_ecs_keys_clear's own comment. */
-            intvsession_ecs_keys_clear(_session);
-        }
-        [EcsKeyboardWindow refresh];
-    }
-}
-
-/* The external-FujiNet address field: valid text (or none, meaning
- * 127.0.0.1:65503) is saved; anything else is shown in red and not saved. */
-- (void)externalAddrChanged:(id)sender
-{
-    NSTextField *field = sender;
-    NSString *text = [field.stringValue
-        stringByTrimmingCharactersInSet:NSCharacterSet
-                                            .whitespaceAndNewlineCharacterSet];
-    char host[64];
-    int port;
-    if (intvsession_parse_hostport(text.UTF8String, host, sizeof host,
-                                   &port) != 0) {
-        field.textColor = NSColor.systemRedColor;
-        return;
-    }
-    field.textColor = NSColor.controlTextColor;
-    intvsession_set_str(_session, "fujinet_external_addr", text.UTF8String);
-    _sessionDirty = YES;
-}
+/* ---- settings (SettingsWindow.m) --------------------------------------------- */
 
 - (void)showSettings:(id)sender
 {
     (void)sender;
-    if (_settingsWindow) {
-        [self refreshPadList];
-        [self startSettingsTimer];
-        [_settingsWindow makeKeyAndOrderFront:nil];
-        return;
+    if (!_settings) {
+        __weak AppDelegate *weakSelf = self;
+        _settings = [[IntvSettingsWindow alloc] initWithSession:_session];
+        _settings.onControls = ^(BOOL open) { [weakSelf controls:open]; };
+        _settings.onInput = ^{ [IntvControllersWindow refresh]; };
+        _settings.onKeyboard = ^{ [EcsKeyboardWindow refresh]; };
+        _settings.onWebUI = ^{ [weakSelf showFujiNetConfig:nil]; };
+        _settings.onImport = ^(BOOL folder) { [weakSelf importBiosChoosingFolder:folder]; };
+        _settings.onRestart = ^{ [weakSelf restartSession]; };
     }
-
-    BOOL haveEcsRom = intvsession_has_ecs_rom(_session);
-    NSPopUpButton *ecsPop = [self hwModePopUpForKey:"ecs"];
-    _ecsPop = ecsPop;
-    ecsPop.enabled = haveEcsRom;
-    ecsPop.toolTip =
-        haveEcsRom
-            ? @"Entertainment Computer System -- second controller pair, "
-              @"ECS keyboard, extra sound"
-            : @"Unavailable: ecs.bin not found in the ROM directory";
-
-    NSPopUpButton *videoPop =
-        [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    videoPop.target = self;
-    videoPop.action = @selector(settingChanged:);
-    videoPop.identifier = @"video_standard";
-    for (int i = 0; intvsession_video_name(i); i++)
-        [videoPop
-            addItemWithTitle:[NSString
-                                 stringWithUTF8String:intvsession_video_name(i)]];
-    [videoPop selectItemAtIndex:intvsession_get_int(_session, "video_standard",
-                                                     INTVSESSION_VIDEO_NTSC)];
-
-    NSButton *ecsKeyboard =
-        [NSButton checkboxWithTitle:@"The keyboard types on the ECS keyboard"
-                             target:self
-                             action:@selector(settingChanged:)];
-    ecsKeyboard.state = intvsession_get_int(_session, "keyboard_mode", 0)
-                            ? NSControlStateValueOn
-                            : NSControlStateValueOff;
-    ecsKeyboard.identifier = @"keyboard_mode";
-
-    NSButton *externalBox =
-        [NSButton checkboxWithTitle:@""
-                             target:self
-                             action:@selector(settingChanged:)];
-    externalBox.state = intvsession_get_int(_session, "fujinet_external", 0)
-                            ? NSControlStateValueOn
-                            : NSControlStateValueOff;
-    externalBox.identifier = @"fujinet_external";
-    _externalField = [NSTextField textFieldWithString:@(
-        intvsession_get_str(_session, "fujinet_external_addr", ""))];
-    _externalField.placeholderString = @"127.0.0.1:65503";
-    _externalField.preferredMaxLayoutWidth = 240;
-    _externalField.enabled =
-        intvsession_get_int(_session, "fujinet_external", 0) != 0;
-    _externalField.target = self;
-    _externalField.action = @selector(externalAddrChanged:);
-    [_externalField.cell setSendsActionOnEndEditing:YES];
-
-    NSButton *gamepadsBox =
-        [NSButton checkboxWithTitle:@"Gamepads (applied when this window closes)"
-                             target:self
-                             action:@selector(settingChanged:)];
-    gamepadsBox.state = intvsession_get_int(_session, "enable_gamepad", 1)
-                            ? NSControlStateValueOn
-                            : NSControlStateValueOff;
-    gamepadsBox.identifier = @"enable_gamepad";
-
-    NSMutableArray<NSArray<NSView *> *> *all = [NSMutableArray arrayWithArray:@[
-        @[ [NSTextField labelWithString:@"ECS"], ecsPop ],
-        @[ [NSTextField labelWithString:@"Intellivoice"],
-           [self hwModePopUpForKey:"ivoice"] ],
-        @[ [NSTextField labelWithString:@"Video Standard"], videoPop ],
-        @[ [NSTextField labelWithString:@"Use external FujiNet"], externalBox ],
-        @[ [NSTextField labelWithString:@"Address:port"], _externalField ],
-    ]];
-    /* Input: the keyboard's route, the gamepads with the side each drives. */
-    {
-        NSTextField *inputHead = [NSTextField labelWithString:@"Input"];
-        inputHead.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
-        NSTextField *inputNote = [NSTextField labelWithString:@"applied immediately, except Gamepads"];
-        inputNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-        inputNote.textColor = NSColor.secondaryLabelColor;
-        [all addObject:@[ inputHead, inputNote ]];
-        [all addObject:@[ [NSTextField labelWithString:@"ECS Keyboard"], ecsKeyboard ]];
-        [all addObject:@[ [NSTextField labelWithString:@""], gamepadsBox ]];
-        _padRowBase = (NSInteger)all.count;
-        _padAssignEcs = -1;
-        for (int row = 0; row < INTV_SETTINGS_PADS; row++) {
-            _padName[row] = [NSTextField labelWithString:@""];
-            _padName[row].font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-            _padName[row].lineBreakMode = NSLineBreakByTruncatingTail;
-            [_padName[row].widthAnchor constraintEqualToConstant:230].active = YES;
-            _padAssign[row] = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-            _padAssign[row].tag = row;
-            _padAssign[row].target = self;
-            _padAssign[row].action = @selector(padAssignChanged:);
-            NSStackView *padRow = [NSStackView stackViewWithViews:@[ _padName[row], _padAssign[row] ]];
-            padRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-            [all addObject:@[ [NSTextField labelWithString:(row == 0 ? @"Gamepads" : @"")], padRow ]];
-        }
-        NSButton *reset = [NSButton buttonWithTitle:@"Reset Controls"
-                                             target:self
-                                             action:@selector(resetControls:)];
-        NSButton *open = [NSButton buttonWithTitle:@"Open Controllers"
-                                            target:self
-                                            action:@selector(openControllers:)];
-        NSButton *inputHelp = IntvHelpButton(@"prefs/Input");
-        NSStackView *buttons = [NSStackView stackViewWithViews:@[ reset, open, inputHelp ]];
-        buttons.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-        [all addObject:@[ [NSTextField labelWithString:@""], buttons ]];
-        NSTextField *mapNote = [NSTextField labelWithString:@"Keys and gamepad buttons are mapped in the Controllers window (F9)."];
-        mapNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-        mapNote.textColor = NSColor.secondaryLabelColor;
-        [all addObject:@[ [NSTextField labelWithString:@""], mapNote ]];
-    }
-    /* ROMs: one row per item under its group, refreshed after an import. */
-    NSTextField *romsHead = [NSTextField labelWithString:@"ROMs"];
-    romsHead.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
-    [all addObject:@[ romsHead, [NSTextField labelWithString:@""] ]];
-    _romStatus = [NSMutableArray array];
-    const char *group = "";
-    for (int i = 0; i < intvsession_rom_item_count(); i++) {
-        const intv_rom_item *it = intvsession_rom_item(i);
-        if (strcmp(group, it->group) != 0) {
-            group = it->group;
-            NSTextField *g = [NSTextField
-                labelWithString:[NSString stringWithUTF8String:group]];
-            g.textColor = NSColor.secondaryLabelColor;
-            [all addObject:@[ g, [NSTextField labelWithString:@""] ]];
-        }
-        NSTextField *st = [NSTextField labelWithString:@""];
-        [_romStatus addObject:st];
-        [all addObject:@[
-            [NSTextField
-                labelWithString:[NSString stringWithUTF8String:it->name]],
-            st
-        ]];
-    }
-    NSButton *impFiles = [NSButton buttonWithTitle:@"Import\u2026"
-                                            target:self
-                                            action:@selector(importBios:)];
-    NSButton *impFolder = [NSButton buttonWithTitle:@"Import a Folder\u2026"
-                                             target:self
-                                             action:@selector(importBiosFromFolder:)];
-    NSStackView *impRow =
-        [NSStackView stackViewWithViews:@[ impFiles, impFolder ]];
-    impRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    impRow.spacing = 8;
-    [all addObject:@[ [NSTextField labelWithString:@""], impRow ]];
-    [self refreshRomRows];
-
-    NSGridView *grid = [NSGridView gridViewWithViews:all];
-    _settingsGrid = grid;
-    grid.rowSpacing = 8;
-    grid.columnSpacing = 12;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-
-    NSTextField *note = [NSTextField
-        labelWithString:@"ECS/Intellivoice/Video Standard and Gamepads apply "
-                        @"when this window is closed (the session "
-                        @"restarts). ECS Keyboard applies immediately. An external FujiNet "
-                        @"is dialled at the address above: start it "
-                        @"listening there (its [BOIP] port).\n\nWarning: the "
-                        @"FujiNet CONFIG ROM has no ECS keyboard support "
-                        @"yet, so while ECS Keyboard is on its menus can "
-                        @"only be driven by a gamepad or the Controllers "
-                        @"window."];
-    note.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    note.textColor = NSColor.secondaryLabelColor;
-    note.preferredMaxLayoutWidth = 360;
-    note.lineBreakMode = NSLineBreakByWordWrapping;
-    note.maximumNumberOfLines = 0;
-
-    NSTextField *kept = [NSTextField
-        labelWithString:[NSString stringWithFormat:@"Kept in %s.",
-                                                   intvsession_roms_path(_session)]];
-    kept.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    kept.textColor = NSColor.secondaryLabelColor;
-    kept.preferredMaxLayoutWidth = 360;
-    kept.lineBreakMode = NSLineBreakByWordWrapping;
-    kept.maximumNumberOfLines = 0;
-    kept.selectable = YES;
-
-    NSStackView *root =
-        [NSStackView stackViewWithViews:@[ grid, kept, note ]];
-    root.orientation = NSUserInterfaceLayoutOrientationVertical;
-    root.alignment = NSLayoutAttributeLeading;
-    root.spacing = 12;
-    root.edgeInsets = NSEdgeInsetsMake(16, 16, 16, 16);
-
-    [root layoutSubtreeIfNeeded];
-    NSSize fit = root.fittingSize;
-    _settingsWindow = [[NSWindow alloc]
-        initWithContentRect:NSMakeRect(0, 0, MAX(fit.width, 420), fit.height)
-                  styleMask:NSWindowStyleMaskTitled |
-                            NSWindowStyleMaskClosable |
-                            NSWindowStyleMaskMiniaturizable
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    _settingsWindow.title = @"Settings";
-    _settingsWindow.releasedWhenClosed = NO;
-    _settingsWindow.delegate = self;
-    {
-        /* the settings over a strip with the Help button */
-        NSButton *helpBtn = IntvHelpButton(@"prefs/Machine");
-        NSStackView *wrap = [NSStackView stackViewWithViews:@[root, helpBtn]];
-        wrap.orientation = NSUserInterfaceLayoutOrientationVertical;
-        wrap.alignment = NSLayoutAttributeLeading;
-        wrap.edgeInsets = NSEdgeInsetsMake(0, 16, 12, 16);
-        _settingsWindow.contentView = wrap;
-        IntvSetHelpContext(_settingsWindow, @"prefs/Machine");
-    }
-    [self fitSettings];
-    [_settingsWindow center];
-    _padGeneration = intvsession_gamepad_generation(_session);
-    [self refreshPadList];
-    [self startSettingsTimer];
-    [_settingsWindow makeKeyAndOrderFront:nil];
+    [_settings show];
 }
 
-/* Automatic, then one item per side the session has: Left and Right, and with
- * the ECS on, ECS Left and ECS Right. Filled again when ecs_on changes (a
- * restart), as the Settings window outlives the session. */
-- (void)fillPadAssignPopups
+/* The Settings window's Open Controllers and Reset Controls. */
+- (void)controls:(BOOL)open
 {
-    const int ecs = intvsession_ecs_on(_session) ? 1 : 0;
-    if (ecs == _padAssignEcs) return;
-    _padAssignEcs = ecs;
-    for (int row = 0; row < INTV_SETTINGS_PADS; row++) {
-        [_padAssign[row] removeAllItems];
-        [_padAssign[row] addItemWithTitle:@"Automatic"];
-        for (int side = 0; side < (ecs ? 4 : 2); side++)
-            [_padAssign[row] addItemWithTitle:[NSString stringWithUTF8String:intvsession_pad_side_name((intvsession_pad_side)side)]];
-    }
-}
-
-/* The Input group's gamepad rows: one per connected pad (up to four), its name
- * and the side it drives, and the side it is set to. Rows with no pad are
- * hidden; the first says so. */
-- (void)refreshPadList
-{
-    if (!_settingsWindow) return;
-    [self fillPadAssignPopups];
-    const int count = intvsession_gamepad_count(_session);
-    const int sides = _padAssignEcs ? 4 : 2;
-    _padGeneration = intvsession_gamepad_generation(_session);
-    for (int row = 0; row < INTV_SETTINGS_PADS; row++) {
-        const BOOL shown = row < count;
-        char name[128];
-        name[0] = '\0';
-        if (shown) intvsession_gamepad_name(_session, row, name, (int)sizeof name);
-        const int eff = shown ? intvsession_gamepad_effective_side(_session, row) : -1;
-        NSString *text;
-        if (!shown)
-            text = row == 0 ? @"(no gamepads connected)" : @"";
-        else if (eff >= 0)
-            text = [NSString stringWithFormat:@"%s  [%s]", name, intvsession_pad_side_name((intvsession_pad_side)eff)];
-        else
-            text = [NSString stringWithFormat:@"%s  [unused]", name];
-        _padName[row].stringValue = text;
-        _padAssign[row].hidden = !shown;
-        if (shown) {
-            const int assign = intvsession_gamepad_assignment(_session, row);
-            [_padAssign[row] selectItemAtIndex:(assign < 0 || assign >= sides ? 0 : assign + 1)];
-        }
-        if (_settingsGrid) [_settingsGrid rowAtIndex:_padRowBase + row].hidden = !shown && row > 0;
-    }
-    [self fitSettings];
-}
-
-/* The window follows its content when gamepad rows come and go. */
-- (void)fitSettings
-{
-    if (!_settingsWindow || !_settingsWindow.contentView) return;
-    const NSSize fit = _settingsWindow.contentView.fittingSize;
-    if (fit.width > 0 && fit.height > 0) [_settingsWindow setContentSize:fit];
-}
-
-- (void)padAssignChanged:(NSPopUpButton *)sender
-{
-    const int sel = (int)sender.indexOfSelectedItem;
-    intvsession_gamepad_assign(_session, (int)sender.tag, sel <= 0 ? -1 : sel - 1);
-    [self refreshPadList];
-    [IntvControllersWindow refresh];
-}
-
-/* Reset Controls: the default keys and gamepad buttons, every gamepad back on
- * Automatic. */
-- (void)resetControls:(id)sender
-{
-    (void)sender;
-    intvsession_bindings_reset(_session);
-    for (int idx = 0, num = intvsession_gamepad_count(_session); idx < num; idx++)
-        intvsession_gamepad_assign(_session, idx, -1);
-    [self refreshPadList];
-    [IntvControllersWindow refresh];
-}
-
-- (void)openControllers:(id)sender
-{
-    (void)sender;
-    [IntvControllersWindow showWithSession:_session];
-}
-
-/* Gamepads coming and going, and what Auto resolves to, while the window is
- * up. The timer goes with the window: reopening starts it again. */
-- (void)startSettingsTimer
-{
-    if (_settingsTimer) return;
-    __weak AppDelegate *weakSelf = self;
-    _settingsTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
-        (void)timer;
-        AppDelegate *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (intvsession_gamepad_generation(strongSelf->_session) != strongSelf->_padGeneration ||
-            (intvsession_ecs_on(strongSelf->_session) ? 1 : 0) != strongSelf->_padAssignEcs)
-            [strongSelf refreshPadList];
-    }];
-}
-
-/* Deferred restart-class apply -- collected while the Settings window is
- * open, applied once when it closes (mirroring the GNOME/KDE/Windows
- * frontends' own "apply on close" idiom). */
-- (void)windowWillClose:(NSNotification *)note
-{
-    if (note.object == _settingsWindow) {
-        [_settingsWindow makeFirstResponder:nil]; /* commit a field edit */
-        [_settingsTimer invalidate];
-        _settingsTimer = nil;
-    }
-    if (note.object != _settingsWindow || !_sessionDirty)
-        return;
-    _sessionDirty = NO;
-    [self restartSession];
+    if (open) [IntvControllersWindow showWithSession:_session];
+    else [IntvControllersWindow refresh];
 }
 
 /* ---- menus ---------------------------------------------------------------- */
@@ -1252,6 +823,7 @@ static NSArray<NSString *> *restartSettingKeys(void)
 - (void)applicationWillTerminate:(NSNotification *)note
 {
     (void)note;
+    _terminating = YES;
     [_logTimer invalidate];
     [_sysactTimer invalidate];
     [_display stop];

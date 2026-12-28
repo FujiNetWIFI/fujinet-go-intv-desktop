@@ -353,7 +353,8 @@ KDE apps on the computer.
 
 <!-- only: macos -->
 
-On a Mac this window is called **Settings** (⌘,).
+On a Mac this window is called **Settings** (⌘,), and has a
+pane for each of Machine, Input, FujiNet and ROMs.
 
 <!-- end -->
 
@@ -371,6 +372,7 @@ halves of this window.
 - **Intellivoice**: *Auto*, *Off* or *On* (setting `ivoice`).
 - **Video Standard**: *NTSC* or *PAL* (setting `video_standard`).
 
+<!-- context: prefs/FujiNet -->
 ## FujiNet settings
 
 - **Use external FujiNet**: skip the built-in FujiNet and dial another instance

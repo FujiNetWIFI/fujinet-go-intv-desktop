@@ -50,6 +50,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.22.1" date="2026-12-28">
+      <description>
+        <p>
+          macOS: the Settings window is laid out again, with Machine, Input, FujiNet and ROMs panes chosen from its toolbar.
+        </p>
+      </description>
+    </release>
     <release version="0.22.0" date="2026-12-05">
       <description>
         <p>

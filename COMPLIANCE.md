@@ -46,6 +46,15 @@ If you build with `WITH_INTV_ROMS=ON` for your own local testing, do not
 distribute the resulting binary, package, `.deb`/`.rpm`, flatpak, `.app`
 bundle, or installer to anyone else.
 
+## The Intellivoice's speech ROM
+
+`WITH_INTV_ROMS` does not cover the Intellivoice. jzIntv carries the 2 KB
+speech ROM of its SP0256 (MAME's `sp0256-012.bin`) as a table in its own
+source, `src/ivoice/ivoice.c`, so every build has it, the published ones
+included. jzIntv's source is GPL-2.0-or-later; it has no separate notice for
+the ROM's contents. The maintainer chose to publish the builds with it.
+`core/tests/no_embedded_roms.py` does not look for this ROM.
+
 ## FujiNet runtime
 
 The bundled FujiNet runtime (`cmake/FujiNetRuntime.cmake`) is built from
